@@ -1,0 +1,552 @@
+"""The window parts every app of the suite shares (the shared Electron window, shellwin.py). Part of the suite kit: change
+it there, never in one app.
+
+    class App(suitewin.Window)      the frame with a page-drawn title bar, the colours of the frame, the remembered place,
+                                    full screen, and size switches that morph (winmotion.py)
+    class Api(suitewin.WinApi)      the messages the page's suite.js sends: win_state, win_min, win_zoom, win_close,
+                                    win_drag, win_fullscreen, win_frame, win_theme, win_motion
+    Window.win_allowed(name, args)  True or False for one of those messages, None for any other name
+
+Window needs from the app: self.data, self.hidden, self.title, self.app_id, self.log(text), self._read(name) (only a missing
+file is empty: OSError when it can't be read just now), self._write(name, dict) and self.allowed(name, args). It may define in_order(name, args) -> bool (calls that save),
+signing_out(), on_close() -> bool and window_event(m), and hands over guard=fn(url, page) -> bool when it has to check who
+answers on its port.
+The app calls look_load() when it starts and show_window(api, html=... or url=...), which returns when the window is gone."""
+from __future__ import annotations
+
+import collections
+import ctypes
+import os
+import threading
+import time
+import traceback
+from ctypes import wintypes as W
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from . import shellwin, winmotion
+
+EDGES = {"move": 2, "n": 12, "nw": 13, "ne": 14}  # HTCAPTION, HTTOP, HTTOPLEFT, HTTOPRIGHT
+MIN_SIZE = (800, 500)
+BACK = {"dark": "#111115", "light": "#f5f5f7"}  # the first colour painted: the page's own background
+# caption, border, caption text (0x00BBGGRR)
+FRAME = {"dark": (0x000C0A0A, 0x00332A2A, 0x00F5F1F1), "light": (0x00F7F5F5, 0x00D6D1D1, 0x001F1D1D)}
+WM_BRING = 0x8053  # a second start asks the first one's window to come forward
+REVEAL_TIMEOUT = 1.0  # seconds: the window is shown again anyway if the page never reports a frame
+FIRST_OUT = 0x300  # Windows ends this program before the window program (0x280), so its window is still there to be read
+PLAIN = ("win_state", "win_min", "win_zoom", "win_close", "win_fullscreen")  # messages without arguments
+
+_u = ctypes.WinDLL("user32", use_last_error=True)
+_dwm = ctypes.WinDLL("dwmapi")
+_vp, _int = ctypes.c_void_p, ctypes.c_int
+_rc = ctypes.POINTER(W.RECT)
+for _n, _a, _r in (
+        ("PostMessageW", [W.HWND, W.UINT, W.WPARAM, W.LPARAM], W.BOOL),
+        ("IsZoomed", [W.HWND], W.BOOL), ("IsIconic", [W.HWND], W.BOOL), ("IsWindow", [W.HWND], W.BOOL),
+        ("GetSystemMetrics", [_int], _int), ("GetSystemMetricsForDpi", [_int, W.UINT], _int), ("ShowWindow", [W.HWND, _int], W.BOOL), ("GetCursorPos", [ctypes.POINTER(W.POINT)], W.BOOL),
+        ("GetClientRect", [W.HWND, _rc], W.BOOL),
+        ("GetWindowPlacement", [W.HWND, _vp], W.BOOL), ("MonitorFromRect", [_rc, W.DWORD], W.HMONITOR),
+        ("GetWindowLongW", [W.HWND, _int], W.LONG), ("SetWindowLongW", [W.HWND, _int, W.LONG], W.LONG),
+        ("SetPropW", [W.HWND, W.LPCWSTR, W.HANDLE], W.BOOL), ("RemovePropW", [W.HWND, W.LPCWSTR], W.HANDLE)):
+    _f = getattr(_u, _n)
+    _f.argtypes, _f.restype = _a, _r
+_dwm.DwmSetWindowAttribute.argtypes = [W.HWND, W.DWORD, _vp, W.DWORD]
+
+
+class PLACEMENT(ctypes.Structure):
+    _fields_ = [("length", W.UINT), ("flags", W.UINT), ("show", W.UINT), ("min", W.POINT), ("max", W.POINT),
+                ("normal", W.RECT)]
+
+
+def page_parts() -> dict[str, str]:
+    """What the kit puts into the page's text: the placeholders of index.html and the files for them."""
+    page = Path(__file__).resolve().parent / "page"
+    return {mark: (page / name).read_text(encoding="utf-8") for mark, name in
+            (("/*SUITE_CSS*/", "suite.css"), ("/*SUITE_ICONS*/", "icons.js"), ("/*SUITE_JS*/", "suite.js"))}
+
+
+def sharp() -> None:
+    """Real pixels in this program, before it measures anything: the window program counts in them too."""
+    try:
+        _u.SetProcessDpiAwarenessContext(_vp(-4))
+    except (AttributeError, OSError):
+        pass
+
+
+_saving = threading.Lock()
+
+
+_out_fn: dict[int, object] = {}  # sign-out window -> what it runs
+_out_proc_t = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
+_u.DefWindowProcW.argtypes, _u.DefWindowProcW.restype = [W.HWND, W.UINT, W.WPARAM, W.LPARAM], ctypes.c_ssize_t
+
+
+@_out_proc_t  # one for the whole program and never let go: a window whose procedure is gone takes the program down
+def _out_proc(h, msg, wp, lp):
+    if msg == 0x0011:  # WM_QUERYENDSESSION: yes; somebody else may still say no
+        return 1
+    if msg == 0x0016:  # WM_ENDSESSION
+        if wp and h in _out_fn:
+            _out_fn[h]()
+        return 0
+    if msg == 0x0002:  # WM_DESTROY
+        _u.PostQuitMessage(0)
+    return _u.DefWindowProcW(h, msg, wp, lp)
+
+
+_stages: list = []  # kept for good: Windows goes on calling the first one's window code for every later one in this program
+
+
+class _SignOut:
+    'Details left out.'
+    CLASS = "Overarch.SignOut"
+
+    def __init__(self, fn, log):
+        self.fn, self.log, self.hwnd, self.up = fn, log, 0, threading.Event()
+        threading.Thread(target=self._run, name="sign-out", daemon=True).start()
+        self.up.wait(5)
+
+    def _run(self) -> None:
+        class Class(ctypes.Structure):
+            _fields_ = [("style", W.UINT), ("proc", _out_proc_t), ("extra", _int * 2), ("inst", W.HINSTANCE), ("icon", W.HICON),
+                        ("cursor", W.HANDLE), ("back", W.HBRUSH), ("menu", W.LPCWSTR), ("name", W.LPCWSTR)]
+        u, k = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("kernel32")
+        k.GetModuleHandleW.argtypes, k.GetModuleHandleW.restype = [W.LPCWSTR], W.HMODULE
+        u.CreateWindowExW.argtypes = [W.DWORD, W.LPCWSTR, W.LPCWSTR, W.DWORD, _int, _int, _int, _int, W.HWND, W.HMENU, W.HINSTANCE, _vp]
+        u.CreateWindowExW.restype = W.HWND
+        me = k.GetModuleHandleW(None)
+        u.RegisterClassW(ctypes.byref(Class(proc=_out_proc, inst=me, name=self.CLASS)))  # there already for a second window
+        self.hwnd = u.CreateWindowExW(0x08000080, self.CLASS, "", 0x80000000, 0, 0, 0, 0, None, None, me, None) or 0
+        if self.hwnd:
+            _out_fn[self.hwnd] = self.fn
+        else:
+            self.log(f"no sign-out window: {ctypes.get_last_error()}")
+        self.up.set()
+        msg = W.MSG()
+        while self.hwnd and u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            u.DispatchMessageW(ctypes.byref(msg))
+        _out_fn.pop(self.hwnd, None)
+
+    def close(self) -> None:
+        if self.hwnd:
+            _u.PostMessageW(self.hwnd, 0x0010, 0, 0)  # WM_CLOSE
+
+
+def _attr(h: int, attr: int, value: int) -> int:
+    return _dwm.DwmSetWindowAttribute(h, attr, ctypes.byref(_int(value)), 4)
+
+
+def _placement(h: int) -> PLACEMENT | None:
+    wp = PLACEMENT(length=ctypes.sizeof(PLACEMENT))
+    return wp if _u.GetWindowPlacement(h, ctypes.byref(wp)) else None
+
+
+def _visible(rect) -> list[int]:
+    """The part of a window's rectangle one sees: without the strips Windows adds left, right and below for resizing."""
+    r = W.RECT(*rect)
+    x, y = W.UINT(96), W.UINT(96)
+    ctypes.WinDLL("shcore").GetDpiForMonitor(W.HMONITOR(_u.MonitorFromRect(ctypes.byref(r), 2)), 0, ctypes.byref(x), ctypes.byref(y))
+    pad = _u.GetSystemMetricsForDpi(92, x.value)  # SM_CXPADDEDBORDER
+    side, below = (_u.GetSystemMetricsForDpi(n, x.value) + pad for n in (32, 33))  # SM_CXSIZEFRAME, SM_CYSIZEFRAME
+    return [r.left + side, r.top, r.right - side, r.bottom - below]
+
+
+def _px(v) -> bool:
+    return type(v) is int and 0 <= v <= 100_000
+
+
+class _Full:
+    """What the full screen and the size switches keep."""
+
+    def __init__(self):
+        self.on = self.hidden = False  # hidden: not to be seen until the page has drawn the new size
+        self.seq = self.moved = 0
+        self.place: PLACEMENT | None = None
+        self.lock = threading.Lock()
+        self.turn = threading.Lock()  # one size switch is ordered at a time
+        self.stage: winmotion.Stage | None = None
+        self.path = None
+        self.log: collections.deque = collections.deque(maxlen=64)
+
+
+class Window:
+    LOOK = "settings.json"  # where the theme and "Reduce motion" are kept, beside whatever else the app keeps there
+    hwnd = 0
+    shell: shellwin.Shell | None = None
+    lost = ""  # why the window program ended by itself
+
+    # ---- the look: theme and reduced motion ----------------------------------------------------------------------------
+    def look_load(self) -> None:
+        sharp()
+        kept = self.kept(self.LOOK)
+        self.theme = "light" if kept.get("theme") == "light" else "dark"
+        self.reduce_motion = kept.get("reduce_motion") is True
+        self.brought = 0
+        self.full = _Full()
+
+    def kept(self, name: str) -> dict:
+        """What is stored, to show it. What is saved again goes through _read: a file that can't be read is not empty."""
+        try:
+            return self._read(name)
+        except OSError as e:
+            self.log(f"{name} can't be read just now: {e!r}")
+            return {}
+
+    def look_save(self, **new) -> bool:
+        for k, v in new.items():
+            setattr(self, k, v)
+        try:
+            with _saving:
+                self._write(self.LOOK, {**self._read(self.LOOK), **new})
+            return True
+        except OSError as e:  # it counts until the window is closed; the file stays as it is
+            self.log(f"{', '.join(new)} not saved, {self.LOOK} can't be read just now: {e!r}")
+            return False
+
+    def look_class(self) -> str:
+        """The classes of <html>, so the first paint is already right."""
+        return self.theme + (" oa-reduced" if self.reduce_motion else "")
+
+    def tint(self) -> None:
+        cap, line, ink = FRAME[self.theme]
+        fs = self.full.on
+        for attr, val in ((20, int(self.theme == "dark")), (35, cap), (34, -2 if fs else line), (36, ink), (33, 1 if fs else 2)):
+            _attr(self.hwnd, attr, val)  # -2: no border; 33: square corners in full screen, round ones else
+
+    # ---- what the page may call ----------------------------------------------------------------------------------------
+    def win_allowed(self, name, args) -> bool | None:
+        if name in PLAIN:
+            return not args
+        if name == "win_theme":
+            return len(args) == 1 and args[0] in ("dark", "light")
+        if name == "win_motion":
+            return len(args) == 1 and type(args[0]) is bool
+        if name == "win_drag":
+            return len(args) == 1 and type(args[0]) is str and args[0] in EDGES
+        if name == "win_frame":
+            return len(args) == 3 and _px(args[0]) and _px(args[1]) and type(args[2]) is bool
+        return None
+
+    # ---- the window's life ---------------------------------------------------------------------------------------------
+    def show_window(self, api, *, html: str | None = None, url: str | None = None, origin: str = "", size=(1180, 800),
+                    min_size=MIN_SIZE, profile: Path | None = None, icon: Path | None = None, relaunch: str = "", then=None,
+                    guard=None, local_api=(), **more) -> None:
+        """Opens the window and returns when it is closed, the page's calls are through and the window program has ended.
+        Only names of api that the page may call are handed over. html is the page of an app:// origin; with an http origin it
+        is the app's own local page (starting, not reachable), which gets only the calls local_api names."""
+        names = [n for n in dir(api) if not n.startswith("_") and callable(getattr(api, n))]
+        if set(local_api) - set(names):
+            raise ValueError(f"local_api: {sorted(set(local_api) - set(names))} not in the api")
+
+        def call(name, args):
+            if name not in names or not self.allowed(name, args):
+                self.refused = getattr(self, "refused", 0) + 1
+                raise PermissionError(name)
+            return getattr(api, name)(*args)
+        saved, self.lost = self.place(), ""
+        sh = self.shell = shellwin.Shell(log=self.log, on_call=call, on_closing=self._closing, on_event=self._event, guard=guard,
+                                         in_order=lambda name, args: name in ("win_theme", "win_motion") or self.in_order(name, args))
+        self._end_lock, self._end_done = threading.Lock(), False
+        sh.open({"title": self.title, "app_id": self.app_id, "origin": origin, "html": html, "url": url, "width": size[0],
+                 "height": size[1], "min": list(min_size), "back": BACK[self.theme], "api": names, "local": list(local_api), "hidden": self.hidden,
+                 "icon": str(icon) if icon else "", "relaunch": relaunch, "messages": [WM_BRING],
+                 "place": {"rect": _visible(saved["rect"]), "max": saved["max"]} if saved else None, **more},
+                profile or self.data / "window", self.app_id)
+        ctypes.WinDLL("kernel32").SetProcessShutdownParameters(FIRST_OUT, 0)
+        out = _SignOut(self._session_end, self.log)
+        if then:
+            threading.Thread(target=then, args=(self,), name="then", daemon=True).start()
+        try:
+            sh.wait()
+        finally:
+            stage, self.full.stage = self.full.stage, None
+            if stage:
+                stage.close()
+            try:
+                if not (sh.closed or self._end_done or _u.GetSystemMetrics(0x2000)):  # SM_SHUTTINGDOWN
+                    self.lost = f"its program ended (exit code {sh.proc.poll()})"
+                    self.window_lost(self.lost)
+            finally:
+                sh.finish()
+                with self._end_lock:  # a sign-out's clean-up that has begun ends first
+                    out.close()
+
+    def in_order(self, name: str, args: list) -> bool:
+        """True for a message that saves: those run one after another, as sent. Everything else runs side by side."""
+        return False
+
+    def window_lost(self, why: str) -> None:
+        'The window program ended without closing its window first.'
+        self.log(f"window lost: {why}")
+
+    def _event(self, m: dict) -> None:
+        """Reader thread: short work only, nothing that waits for the window."""
+        ev = m.get("ev")
+        if ev == "window":
+            self.hwnd = self.shell.hwnd
+            if self.hidden:  # a check: no taskbar button, never active
+                _u.SetWindowLongW(self.hwnd, -20, _u.GetWindowLongW(self.hwnd, -20) | 0x08000080)
+            _u.SetPropW(self.hwnd, self.app_id, 1)  # a second start finds this window by it
+            _u.SetPropW(self.hwnd, "Overarch.App", os.getpid())  # Overarch counts it as this program's window
+            self.tint()
+            threading.Thread(target=self._make_stage, name="make-stage", daemon=True).start()
+        elif ev == "message" and m.get("msg") == WM_BRING:
+            self.forward()
+        elif ev == "minimize":
+            self._stage_cancel("minimize")
+        elif ev in ("full", "unfull"):
+            self.full.on = ev == "full"
+            self.tint()
+        elif ev == "session-end":  # the window was told first
+            threading.Thread(target=self._session_end, name="session-end", daemon=True).start()
+        elif ev in ("page-gone", "load-failed", "stuck", "bad-line"):
+            self.log(f"window: {m}")
+        self.window_event(m)
+
+    def window_event(self, m: dict) -> None:
+        """For an app that wants the window's other news (link, download, page-gone, loaded ...)."""
+
+    def on_close(self) -> bool:
+        """False keeps the window open. May wait and may ask the page."""
+        return True
+
+    def _closing(self) -> bool:
+        try:
+            if self.on_close() is False:
+                return False
+        except Exception:
+            self.log(traceback.format_exc())
+            if not self.close_anyway():
+                return False
+        try:
+            self._stage_cancel("close")
+            self.save_place()
+        except Exception:
+            self.log(traceback.format_exc())
+        _u.RemovePropW(self.hwnd, self.app_id)  # from here on a new start opens its own window
+        return True
+
+    def close_anyway(self) -> bool:
+        'on_close went wrong, so something may be unsaved:'
+        return self.shell.do("ask", 86400, options={
+            "type": "warning", "title": self.title, "message": f"{self.title} could not finish saving.",
+            "detail": "If you close it now, your last changes may be lost.", "buttons": ["Keep open", "Close anyway"],
+            "defaultId": 0, "cancelId": 0, "noLink": True}) == 1
+
+    def signing_out(self) -> None:
+        """Windows signs out or shuts down; the window's place is saved. For an app that has something to end first. The
+        window is usually still there. Windows waits about 5 seconds in all, then this program is gone."""
+
+    def _session_end(self) -> None:
+        with self._end_lock:  # Windows' message and the window's may both come: the second waits for the first
+            if self._end_done:
+                return
+            self._end_done = True
+            for last in (self.save_place, lambda: self.shell.calls_done(1.5), self.signing_out):
+                try:
+                    last()
+                except Exception:
+                    self.log(traceback.format_exc())
+
+    def open_link(self, m: dict) -> bool:
+        'A "link" from window_event:'
+        url = str(m.get("url") or "")
+        try:
+            at = urlsplit(url)
+            ok = at.scheme in ("http", "https") and bool(at.hostname) and at.username is None and at.port != 0
+        except ValueError:
+            ok = False
+        if not ok or m.get("gesture") is not True or not url.isprintable() or any(c in url for c in ' "<>\\^`{|}'):
+            return False
+        if not self.hidden:  # a check never opens anything
+            threading.Thread(target=os.startfile, args=(url,), name="link", daemon=True).start()
+        return True
+
+    def forward(self) -> None:
+        self.brought += 1
+        if not self.hidden:
+            self.shell.post("forward")
+
+    def _make_stage(self) -> None:
+        if not winmotion.enabled():
+            return
+        try:
+            _stages.append(stage := winmotion.Stage(hidden=self.hidden, on_end=self._stage_end, reveal=self.fs_reveal))
+            if self.shell.gone.is_set():
+                stage.close()
+            elif stage.ok:
+                self.full.stage = stage
+            else:
+                self.log(f"no morph, the plain switch instead: {stage.error}")
+        except Exception:
+            self.log(traceback.format_exc())
+
+    # ---- the remembered place ------------------------------------------------------------------------------------------
+    def place(self) -> dict | None:
+        """The saved window place, or None when it is damaged or no longer on a screen."""
+        try:
+            s = self.kept("window.json")
+            l, t, r, b = (int(v) for v in s["rect"])
+            strip = W.RECT(l + 40, t, max(l + 41, r - 40), t + 32)
+            if 300 <= r - l <= 20000 and 200 <= b - t <= 20000 and _u.MonitorFromRect(ctypes.byref(strip), 0):
+                return {"rect": (l, t, r, b), "max": bool(s.get("max"))}
+        except (KeyError, TypeError, ValueError):
+            pass
+        return None
+
+    def save_place(self) -> None:
+        wp = self.full.place if self.full.on else (_placement(self.hwnd) if _u.IsWindow(self.hwnd) else None)
+        if wp:  # closed in full screen: the place from before it
+            r = wp.normal
+            self._write("window.json", {"rect": [r.left, r.top, r.right, r.bottom],
+                                        "max": wp.show == 3 or (wp.show == 2 and bool(wp.flags & 2))})
+
+    # ---- size switches that morph --------------------------------------------------------------------------------------
+    def _switch(self, why: str) -> dict:
+        """fs-in, fs-out, max or restore, asked for by the page. Any thread but the reader."""
+        fs, sh = self.full, self.shell
+        with fs.turn:
+            if _u.IsIconic(self.hwnd):
+                return {"ok": False}
+            before = _placement(self.hwnd)
+            with fs.lock:
+                fs.seq += 1
+                seq, fs.hidden = fs.seq, True
+            staged = False
+            try:
+                staged = self._stage_begin(seq, why)
+                sh.do("see", on=False)
+                if why == "fs-in":
+                    fs.place = before
+                if why in ("fs-in", "fs-out"):
+                    sh.do("full", on=why == "fs-in")
+                    fs.on = why == "fs-in"
+                    self.tint()
+                else:
+                    if self.hidden:  # a check's window is switched off (never active): Windows ignores its maximize command
+                        _u.ShowWindow(self.hwnd, 3 if why == "max" else 9)
+                    else:
+                        sh.do("max" if why == "max" else "restore")
+            except Exception:
+                self.log(traceback.format_exc())
+            finally:
+                fs.log.append({"ev": "cloak", "why": why, "seq": seq, "t": time.time() * 1000, "stage": staged, "path": fs.path})
+                self._size_moved(seq)
+        return {"ok": True}
+
+    def _size_moved(self, seq: int) -> None:
+        """The window has its new size: a page frame of that size (win_frame) shows it, or the timer does."""
+        fs, wait = self.full, REVEAL_TIMEOUT
+        if fs.stage and fs.stage.engaged(seq):
+            fs.stage.moved(seq, winmotion.client_rect(self.hwnd))  # before fs.moved: a frame in between must find it
+            wait += (winmotion.DUR_MS + winmotion.LATE_LIMIT_MS + winmotion.HAND_LIMIT_MS) / 1000  # its own nets first
+        fs.moved = seq
+        t = threading.Timer(wait, self.fs_reveal, (seq, "timeout"))
+        t.daemon = True
+        t.start()
+
+    def fs_reveal(self, seq: int, why: str) -> bool:
+        """Shows the window again after a size switch (any thread), unless a newer switch has started."""
+        fs = self.full
+        with fs.lock:
+            if not fs.hidden or seq != fs.seq:
+                return False
+            fs.hidden = False
+        try:
+            self.shell.do("see", 2, on=True)
+        except shellwin.ShellError:
+            self.shell.post("see", on=True)
+        fs.log.append({"ev": "reveal", "why": why, "seq": seq, "t": time.time() * 1000})
+        if fs.stage:
+            fs.stage.revealed(seq, why)
+        return True
+
+    def _stage_begin(self, seq: int, why: str) -> bool:
+        fs = self.full
+        if not (fs.stage and fs.stage.ok):
+            fs.path = "cloak: no stage"
+            return False
+        rects = [(p.normal.left, p.normal.top, p.normal.right, p.normal.bottom)
+                 for p in (_placement(self.hwnd), fs.place if fs.on else None) if p]
+        dpi = winmotion.monitor_dpis(self.hwnd, rects)
+        fs.path = winmotion.dpi_path(dpi["system"], dpi["monitors"])
+        if fs.path != "stage":
+            fs.stage.cancel("mixed-dpi")
+            return False
+        return fs.stage.begin(self.hwnd, seq, why)
+
+    def _stage_end(self, seq: int) -> None:
+        """Stage thread: its last picture covers the new place; the window is shown under it."""
+        def show():
+            self.fs_reveal(seq, "stage")
+            if self.full.stage:
+                self.full.stage.handed(seq)
+        threading.Thread(target=show, name="hand-over", daemon=True).start()
+
+    def _stage_cancel(self, why: str) -> None:
+        s = self.full.stage
+        if s and (s.run is not None or s.hand is not None or s.shown):
+            threading.Thread(target=lambda: (self.fs_reveal(self.full.seq, why), s.cancel(why)), daemon=True).start()
+
+    # ---- the page's messages -------------------------------------------------------------------------------------------
+    def win_state(self) -> dict:
+        fs = self.full
+        return {"max": bool(_u.IsZoomed(self.hwnd)) and not fs.on, "fullscreen": fs.on, "hidden": fs.hidden}
+
+    def win_frame(self, w: int, h: int, full: bool) -> dict:
+        """The page has drawn a frame of this size (device pixels). staged: the morph takes it from here."""
+        fs, seq, staged = self.full, self.full.seq, False
+        if fs.hidden and fs.moved == seq:
+            rc = W.RECT()
+            _u.GetClientRect(self.hwnd, ctypes.byref(rc))
+            if abs(w - rc.right) <= 2 and abs(h - rc.bottom) <= 2 and full == fs.on:
+                staged = bool(fs.stage and fs.stage.ready(seq))
+                if not staged:
+                    self.fs_reveal(seq, "frame")
+        return {"fullscreen": fs.on, "hidden": fs.hidden, "staged": staged}
+
+
+class WinApi:
+    """The window's messages. win_allowed has checked the arguments before one of these runs."""
+
+    def __init__(self, win: Window):
+        self._win = win
+
+    def win_state(self):
+        return self._win.win_state()
+
+    def win_frame(self, w, h, full):
+        return self._win.win_frame(w, h, full)
+
+    def win_theme(self, theme):
+        w = self._win
+        ok = w.look_save(theme=theme)
+        w.tint()
+        w.shell.post("back", color=BACK[theme])
+        return {"ok": ok}
+
+    def win_motion(self, reduce):
+        return {"ok": self._win.look_save(reduce_motion=reduce)}
+
+    def win_min(self):
+        return {"ok": self._win.shell.post("min")}
+
+    def win_zoom(self):
+        w = self._win
+        if w.full.on:  # the green button leaves full screen first
+            return w._switch("fs-out")
+        return w._switch("restore" if _u.IsZoomed(w.hwnd) else "max")
+
+    def win_fullscreen(self):
+        return self._win._switch("fs-out" if self._win.full.on else "fs-in")
+
+    def win_close(self):
+        return {"ok": self._win.shell.post("close")}
+
+    def win_drag(self, edge):
+        w = self._win
+        if w.full.on or (edge != "move" and _u.IsZoomed(w.hwnd)) or w.shell.do("held") is not True:
+            return {"ok": False}
+        pt = W.POINT()
+        _u.GetCursorPos(ctypes.byref(pt))
+        return {"ok": bool(_u.PostMessageW(w.hwnd, 0x00A1, EDGES[edge], ((pt.y & 0xFFFF) << 16) | (pt.x & 0xFFFF)))}

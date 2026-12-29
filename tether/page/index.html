@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en" class="THEME">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width">
+<title></title>
+<style>/*SUITE_CSS*/</style>
+<style>/*CSS*/</style>
+</head>
+<body data-view="off">
+<header class="chrome">
+ <div class="tbar"><div class="tright"></div><span class="wtitle"><span class="wlogo"><svg class="mark" viewBox="0 0 1024 1024" aria-hidden="true"><g transform="translate(512 512) scale(1.14) translate(-527.5 -527.5)"><path fill="currentColor" fill-rule="evenodd" d="M108,108 L948,317 L645,554 L762,671 L671,762 L554,645 L317,948 Z M284,284 L376,653 L653,376 Z"/><circle cx="717" cy="717" r="116" class="dot"/></g></svg><svg viewBox="0 0 1173.78 320" aria-hidden="true"><g fill="currentColor" fill-rule="evenodd"><path d="M28,30 H80 V320 H28Z"/><path d="M0,100 H118 V146 H0Z"/><path d="M351.52,228 A110 110 0 1 0 313.71,294.26 L280.28,254.43 A58 58 0 0 1 187.86,228ZM187.86,192 A58 58 0 0 1 298.14,192Z"/><path d="M396,30 H448 V320 H396Z"/><path d="M368,100 H486 V146 H368Z"/><path d="M508,0 H560 V320 H508Z"/><path d="M508,210 A110 110 0 0 1 728,210 V320 H676 V210 A58 58 0 0 0 560,210Z"/><path d="M972.52,228 A110 110 0 1 0 934.71,294.26 L901.28,254.43 A58 58 0 0 1 808.86,228ZM808.86,192 A58 58 0 0 1 919.14,192Z"/><path d="M1001,100 H1053 V320 H1001Z"/><path d="M1001,210 A110 110 0 0 1 1173.78,119.67 L1144.1,162.37 A58 58 0 0 0 1053,210Z"/></g><circle cx="618" cy="210" r="36" class="dot"/></svg></span></span></div>
+</header>
+<main class="scroller" id="scroller" tabindex="-1"><div class="shell" id="shell">
+ <div class="titlerow">
+  <h1 id="head" tabindex="-1"></h1>
+  <span class="badge" id="badge"></span>
+ </div>
+ <div id="notes" hidden></div>
+
+ <section class="card offcard" id="offcard" aria-labelledby="head">
+  <button class="btn primary power" id="on" type="button"><svg class="ic" data-ic="power"></svg><span id="onword">Turn on</span></button>
+  <p class="line" id="offline"></p>
+  <button class="btn" id="cancel" type="button" hidden>Cancel</button>
+ </section>
+
+ <div class="ov" id="onview" hidden>
+  <section class="card" id="codecard" aria-labelledby="codeh">
+   <h2 class="sr" id="codeh">Connect a phone</h2>
+   <p class="hint" id="codehint"></p>
+   <p class="hint" id="viewonly" hidden>Phones can watch but not control this PC.</p>
+   <div class="codes" id="codes">
+    <div class="qr" id="qrbox"><canvas id="qr" role="img" width="0" height="0"></canvas><p class="hint" id="noqr" hidden>The QR code can&rsquo;t be drawn. Type the address and the PIN instead.</p></div>
+    <div class="pinbox">
+     <h3>PIN</h3>
+     <p class="pin copyable" id="pin"></p>
+     <button class="btn small" id="copypin" type="button" aria-label="Copy the PIN">Copy</button>
+    </div>
+   </div>
+   <div class="addr">
+    <div class="grow"><h3>Address</h3><p class="url copyable" id="url"></p></div>
+    <button class="btn small" id="copyurl" type="button" aria-label="Copy the address">Copy</button>
+   </div>
+   <p class="hint" id="nethint" hidden></p>
+  </section>
+
+  <section class="card" id="phonecard" aria-labelledby="phoneh">
+   <div class="chead"><h2 id="phoneh">Connected</h2><button class="btn small" id="alloff" type="button" hidden>Disconnect all</button></div>
+   <p class="hint" id="nophone"></p>
+   <ul class="phones" id="phones"></ul>
+   <p class="hint" id="away" hidden></p>
+   <p class="hint" id="newcodes" hidden>Disconnecting a phone also makes a new PIN and QR code.</p>
+  </section>
+
+  <section class="card helpcard" id="helpcard">
+   <h2><button class="foldbtn" id="helpbtn" type="button" aria-expanded="false" aria-controls="help"><span>Set up an iPhone, or stop its warning</span><svg class="ic" data-ic="down"></svg></button></h2>
+   <div id="help" hidden>
+    <ol>
+     <li>Connect the phone to the same Wi-Fi as this PC. Open <b>Safari</b> and type the address above exactly as shown. <span class="tls">Don&rsquo;t scan the code yet: it signs in at once and skips the setup.</span></li>
+     <li class="tls">The first time, it warns that the connection is not private, because this PC made its own certificate. Only this once, tap <b>Show Details</b>, then <b>visit this website</b>. On Android: <b>Advanced</b>, then <b>Proceed</b>.</li>
+     <li class="tls">On the sign-in page, tap <b>Remove the &ldquo;not private&rdquo; warning</b> and follow all 6 steps there: remove the old profile, download, compare, install, turn on trust, check.</li>
+     <li class="tls">For the compare step: the certificate&rsquo;s <span class="nobr">SHA-256</span> on the phone must be this one. If it isn&rsquo;t, don&rsquo;t install it.
+      <code class="finger copyable" id="finger"></code></li>
+     <li class="tls">For the trust step, which is easy to miss: on the iPhone, open Settings &gt; General &gt; About &gt; <b>Certificate Trust Settings</b> and turn on <b>PhoneRemote local CA</b>.</li>
+    </ol>
+    <h3 class="tls">Still a warning?</h3>
+    <ul class="tls">
+     <li>Check that the trust switch is on.</li>
+     <li>An older certificate may be on the phone. Remove every PhoneRemote profile in Settings &gt; General &gt; <b>VPN &amp; Device Management</b>, then do all 6 steps again. Until they are done, the phone may warn.</li>
+     <li>If it still warns after that, something is wrong. Don&rsquo;t tap past it, and don&rsquo;t enter the PIN.</li>
+    </ul>
+    <p class="hint" id="firewall"></p>
+   </div>
+  </section>
+ </div>
+</div></main>
+<footer id="foot" hidden><button class="btn wide" id="off" type="button">Turn off</button></footer>
+<div class="sr" id="say" role="status" aria-live="polite"></div>
+<script>/*SUITE_ICONS*/</script>
+<script>/*SUITE_JS*/</script>
+<script>window.TETHER_STATE=/*DATA*/null;/*EXTRA*/</script>
+<script>/*JS*/</script>
+</body>
+</html>

@@ -1,0 +1,74 @@
+/* What only this window has. Colours, type, bar, buttons, cards, badges, notices, dialogs, toasts, focus and motion are the
+   suite kit's (suite.css, put in before this file). */
+main:focus,h1:focus{outline:0}
+.copyable{cursor:text}
+/* busy or not possible just now, but still in the tab order: as the kit's :disabled */
+.btn.wide{width:100%;max-width:420px}
+.grow{flex:1;min-width:0}
+.hint{margin:0;color:var(--mute);font-size:12.5px;line-height:1.4}
+/* page: 980px of content and the padding */
+.shell{max-width:1036px}
+#shell{display:flex;flex-direction:column;min-height:100%;padding-bottom:24px}
+#shell>*{flex:none;width:100%}
+#shell>.titlerow{flex-wrap:nowrap}
+#head{flex:1;min-width:0;margin:0;overflow-wrap:anywhere}
+.badge[data-k=ok]{font-variant-numeric:tabular-nums}
+#shell :is(h2,h3,p,ol,ul){margin:0;padding:0}
+#shell h2{font-size:17px;font-weight:600;letter-spacing:-.015em;line-height:1.3}
+#shell h3{font-size:12px;font-weight:600;letter-spacing:.04em;line-height:1.45;text-transform:uppercase;color:var(--mute)}
+#notes{display:grid;gap:8px}
+#shell>#notes{margin-bottom:14px}
+/* off: the one large button is this window's own */
+#shell>.offcard{flex:1 0 auto;min-height:220px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center}
+.btn.power{width:min(100%,264px);min-height:68px;gap:12px;font-size:19px;font-weight:600}
+.btn.power .ic{width:24px;height:24px}
+.btn.power[aria-disabled=true]{opacity:1;background:var(--infobg);color:var(--infofg);box-shadow:none}
+.line{color:var(--mute);max-width:36ch}
+/* on */
+.ov{display:grid;gap:18px;align-items:start}
+.codes{display:flex;align-items:center;gap:16px;margin-top:10px}
+.qr{flex:none;min-width:0;border-radius:10px;background:#fff;overflow:hidden}
+.qr canvas{display:block;position:relative;image-rendering:pixelated}
+.qr:has(#noqr:not([hidden])){flex:1;background:none}
+.pinbox{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start}
+#shell .pin{margin:2px 0 9px;font:300 34px/1.12 var(--disp);letter-spacing:.03em;font-variant-numeric:tabular-nums}
+.pin .g{display:block}
+#shell .pin.long{font-size:19px;letter-spacing:0;overflow-wrap:anywhere}
+.addr{display:flex;align-items:center;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.url{font-weight:500;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#shell #nethint{margin-top:8px}
+#phonecard .chead{min-height:31px;margin-bottom:2px}
+.phones{list-style:none}
+.phones li{display:flex;align-items:center;gap:11px;padding:9px 0}
+.phones li~li{border-top:1px solid var(--line)}
+.phones .ic{color:var(--ink2)}
+.phones b{margin-right:3px;font-weight:500;overflow-wrap:anywhere}
+.phones .hint{overflow-wrap:anywhere}
+.phones .short{display:none}
+.nobr{white-space:nowrap}
+#shell :is(#away,#newcodes){margin-top:6px}
+/* the first-time help is a row that folds out */
+.card.helpcard{padding:6px 10px}
+.foldbtn{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:40px;padding:6px 14px;border:0;border-radius:12px;background:none;font-size:14px;font-weight:600;text-align:left;cursor:pointer;transition:background-color .2s var(--ease)}
+.foldbtn:hover{background:var(--soft)}
+.foldbtn .ic{transition:transform var(--oa-t-exit) var(--oa-ease)}
+.foldbtn[aria-expanded=true] .ic{transform:rotate(180deg);transition-duration:var(--oa-t-warp)}
+#help{padding:4px 14px 10px;font-size:13px;color:var(--ink2)}
+#shell #help ol{padding-left:20px}#shell #help li{margin-bottom:9px}#help li::marker{color:var(--mute)}
+#help b{font-weight:600;color:var(--ink)}
+#shell #help h3{margin:12px 0 6px;font-size:13px;letter-spacing:0;text-transform:none;color:var(--ink)}#shell #help ul{padding-left:20px}
+#shell #help .hint+.hint{margin-top:6px}
+.finger{display:block;margin-top:7px;padding:8px 10px;border-radius:8px;background:var(--soft);font:12px/1.6 var(--mono);color:var(--ink)}
+.finger span{display:block;white-space:nowrap}
+footer{flex:none;display:flex;justify-content:center;padding:10px 16px 12px;background:var(--canvas);border-top:1px solid var(--line)}
+.dialog .btns{flex-wrap:wrap}
+.toasts{left:16px}
+@media (min-width:780px){.ov{grid-template:auto 1fr/minmax(0,1fr) minmax(0,1fr)}#codecard{grid-row:1/3}.ov:has(#notes:not([hidden])){grid-template-rows:auto auto 1fr}.ov #notes{grid-area:1/1/2/3}.ov #notes:not([hidden])~*{grid-column:2}.ov:has(#notes:not([hidden])) #codecard{grid-row:2/4}}
+/* as narrow as it opens (400) and down to 340: the kit's padding would push the codes out of sight; right 4 px + the 10 px kept for the scrollbar = left */
+@media (max-width:479px){.shell{padding:12px 4px 16px 14px}#shell{padding-bottom:16px}.titlerow{margin:0 0 12px}.card{padding:16px 18px}.ov{gap:12px}
+ .card.helpcard{padding:6px 8px}.foldbtn{padding:6px 10px}#help{padding:4px 10px 10px}
+ .badge:not([data-k=ok]){display:none}} /* the heading says the same */
+@media (max-width:379px){h1{font-size:28px}.badge{display:none}.card{padding:16px}.codes{gap:12px}#shell .pin{font-size:28px;letter-spacing:.02em}
+ .phones .long{display:none}.phones .short{display:inline}.phones p .hint{display:block}}
+@media (max-height:560px){.shell{padding-top:8px}.titlerow{margin:0 0 8px}h1{font-size:20px}.ov{gap:10px}#codecard{padding-block:12px}.codes{margin-top:6px}footer{padding-block:7px}}
+@media (forced-colors:active){.qr{forced-color-adjust:none}}

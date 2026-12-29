@@ -1,0 +1,245 @@
+/* The suite's look: one set of colours, type, bars, controls, cards, menus, dialogs and states for every app. Part of
+   the suite kit: change it there, never in one app. An app's own file (app.css) comes after this one and uses only the
+   variables below. Dark is the default; light is <html class="light">. Never set scrollbar-width or scrollbar-color:
+   in Chromium they switch the ::-webkit-scrollbar styling off. */
+
+/* ---- tokens */
+:root{color-scheme:dark;--canvas:#111115;--card:#1a1a20;--ink:#f1f1f5;--ink2:#c8c8d2;--mute:#90909d;--line:#2a2a33;--soft:#22222a;
+ --fill:rgba(255,255,255,.07);--seg:#33333d;--blue:#4b76ff;--glow:rgba(47,91,255,.5);
+ --green:#16a34a;--orange:#f59e2c;--red:#e5484d;--indigo:#6366f1;--pink:#ec4899;--purple:#8b5cf6;--teal:#06b6d4;--gray:#8b8b96;
+ --infobg:color-mix(in srgb,var(--blue) 26%,var(--card));--infofg:color-mix(in srgb,var(--blue) 45%,#fff);
+ --okbg:#14351f;--okfg:#6fdc93;--badbg:#3d1719;--badfg:#ff8a8e;--warnbg:#3a2a10;--warnfg:#f3b65a;
+ --bar:rgba(6,6,8,.82);--pop:rgba(30,30,38,.9);--rim:rgba(255,255,255,.06);--sb:rgba(255,255,255,.18);--sbh:rgba(255,255,255,.36);
+ --shadow:0 0 0 1px var(--rim),0 1px 2px rgba(0,0,0,.3),0 8px 28px rgba(0,0,0,.35);
+ --barsh:inset 0 1px 0 rgba(255,255,255,.08),inset 0 -1px 0 rgba(255,255,255,.05),0 10px 30px rgba(0,0,0,.35);
+ --r:16px;--ease:cubic-bezier(.25,.1,.25,1);--spring:cubic-bezier(.22,1,.36,1);--oa-ease:cubic-bezier(.35,0,.15,1);--oa-ease-out:cubic-bezier(.2,.8,.2,1);
+ --oa-t-small:220ms;--oa-t-mid:280ms;--oa-t-exit:220ms;--oa-t-warp:440ms;
+ --lgf:rgba(255,255,255,.055);--lgb:blur(16px) saturate(180%) brightness(1.18);
+ --lgsh:inset 0 1px 0 rgba(255,255,255,.30),inset 0 -1px 0 rgba(255,255,255,.07),inset 0 0 0 1px rgba(255,255,255,.08),inset 0 -12px 20px -14px rgba(255,255,255,.22);
+ --lgsheen:linear-gradient(135deg,rgba(255,255,255,.12),rgba(255,255,255,.02) 38%,rgba(255,255,255,0) 62%,rgba(255,255,255,.045));
+ --lgspot:rgba(255,255,255,.14);--lgdrop:0 10px 30px rgba(0,0,0,.42);
+ --ctl:rgba(255,255,255,.075);--ctlh:rgba(255,255,255,.13);--ctlsh:inset 0 1px 0 rgba(255,255,255,.20),inset 0 0 0 1px rgba(255,255,255,.08);
+ --menu:rgba(30,30,36,.74);--menuink:#f2f2f5;--menuh:rgba(255,255,255,.12);
+ --menush:0 0 0 .5px rgba(255,255,255,.16),inset 0 1px 0 rgba(255,255,255,.12),0 18px 50px rgba(0,0,0,.45);
+ /* Lucide (ISC License), for the places CSS draws an icon */
+ --ic-updown:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='14' height='14' fill='none' stroke='%238e8e93' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15l5 5l5-5M7 9l5-5l5 5'/%3E%3C/svg%3E");
+ --ic-check:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='14' height='14' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6L9 17l-5-5'/%3E%3C/svg%3E");
+ --ic-clear:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='14' height='14' fill='none' stroke='%238e8e93' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0'/%3E%3Cpath d='m15 9l-6 6m0-6l6 6'/%3E%3C/svg%3E");
+ --ic-calendar:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='14' height='14' fill='none' stroke='%238e8e93' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2v3m8-3v3'/%3E%3Cpath d='M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2z'/%3E%3Cpath d='M3 9h18'/%3E%3C/svg%3E");
+ --ic-clock:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='14' height='14' fill='none' stroke='%238e8e93' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0'/%3E%3Cpath d='M12 6v6l4 2'/%3E%3C/svg%3E");
+ --arr:var(--ic-updown);
+ --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+ --disp:-apple-system,BlinkMacSystemFont,"SF Pro Display","Inter Display","Inter","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+ --mono:ui-monospace,"SF Mono",Consolas,monospace}
+:root.light{color-scheme:light;--canvas:#f5f5f7;--card:#fff;--ink:#1d1d1f;--ink2:#424245;--mute:#67676c;--line:rgba(60,60,67,.14);--soft:rgba(118,118,128,.10);
+ --fill:rgba(118,118,128,.12);--seg:#fff;--blue:#2f5bff;--glow:rgba(47,91,255,.32);--indigo:#5856d6;
+ --infobg:color-mix(in srgb,var(--blue) 12%,#fff);--infofg:color-mix(in srgb,var(--blue) 74%,#000);
+ --okbg:#e2f6e9;--okfg:#116d33;--badbg:#fde8e9;--badfg:#c62a30;--warnbg:#fff1dc;--warnfg:#a55704;
+ --bar:rgba(245,245,247,.72);--pop:rgba(255,255,255,.78);--rim:rgba(0,0,0,.06);--sb:rgba(20,20,40,.22);--sbh:rgba(20,20,40,.42);
+ --shadow:0 0 0 .5px rgba(0,0,0,.06),0 1px 2px rgba(0,0,0,.04),0 6px 20px rgba(0,0,0,.05);
+ --barsh:inset 0 1px 0 #fff,inset 0 -1px 0 rgba(0,0,0,.08);
+ --lgf:rgba(255,255,255,.42);--lgb:blur(16px) saturate(180%);
+ --lgsh:inset 0 1px 0 rgba(255,255,255,.95),inset 0 -1px 0 rgba(255,255,255,.45),inset 0 0 0 1px rgba(0,0,0,.06),inset 0 -12px 20px -14px rgba(255,255,255,.8);
+ --lgsheen:linear-gradient(135deg,rgba(255,255,255,.5),rgba(255,255,255,.1) 40%,rgba(255,255,255,0) 62%,rgba(255,255,255,.25));
+ --lgspot:rgba(255,255,255,.55);--lgdrop:0 8px 24px rgba(0,0,0,.12);
+ --ctl:rgba(60,60,90,.085);--ctlh:rgba(60,60,90,.14);--ctlsh:inset 0 0 0 1px rgba(40,40,70,.2),inset 0 2px 0 -1px rgba(255,255,255,.75);
+ --menu:rgba(255,255,255,.8);--menuink:#1d1d1f;--menuh:rgba(0,0,0,.07);--menush:0 0 0 .5px rgba(0,0,0,.12),inset 0 1px 0 #fff,0 14px 40px rgba(0,0,0,.18)}
+
+/* ---- page */
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--canvas);color:var(--ink);font:14px/1.45 var(--sans);letter-spacing:-.006em;-webkit-font-smoothing:antialiased;overflow:hidden;cursor:default;-webkit-user-select:none;user-select:none}
+input,textarea,.copyable{-webkit-user-select:text;user-select:text}
+:where(button,input,select,textarea){font:inherit;color:inherit}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.mute{color:var(--mute)}
+.scroller{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;outline:0}
+.shell{max-width:1560px;margin:0 auto;padding:20px 28px 40px}
+.titlerow{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:6px 0 18px}
+h1{font:700 34px/1.1 var(--disp);letter-spacing:-.022em;margin:0 4px 0 0}
+.count{color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
+.ctrls{margin-left:auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%}
+h2.sect{font:600 12px/1.45 var(--sans);text-transform:uppercase;letter-spacing:.04em;color:var(--mute);margin:28px 4px 10px}
+::-webkit-scrollbar{width:10px;height:10px;background:transparent}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-button{display:none;width:0;height:0}
+::-webkit-scrollbar-thumb{background:var(--sb);border-radius:99px;min-height:36px;border:2px solid transparent;background-clip:padding-box;box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
+::-webkit-scrollbar-thumb:hover{background:var(--sbh);background-clip:padding-box}
+
+/* ---- glass: bars, tabs, pills over the page and icon buttons only. suite.js moves the light (--mx, --my) */
+:is(.tabs,.pill,.iconbtn,.lights){position:relative;border:0;background-color:var(--lgf);background-image:var(--lgsheen);-webkit-backdrop-filter:var(--lgb);backdrop-filter:var(--lgb);box-shadow:var(--lgsh),var(--lgdrop)}
+:is(.tabs,.pill,.iconbtn,.lights)::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity .3s var(--ease);background:radial-gradient(120px circle at var(--mx,50%) var(--my,50%),var(--lgspot),transparent 65%)}
+:is(.tabs,.pill,.iconbtn,.lights):hover::after{opacity:1}
+
+/* ---- the block at the top: title bar, bar, second row; all of it is one piece of glass and drags the window */
+.chrome{position:relative;z-index:40;flex:none;background:var(--bar);-webkit-backdrop-filter:var(--lgb);backdrop-filter:var(--lgb);box-shadow:var(--barsh)}
+.tbar{position:relative;display:flex;align-items:center;height:42px;padding:0 14px}
+/* the logo in the middle of the window, never of the free room. Its lettering stands on 21px (.two: a line under it) or
+   27px. svg: the drawn lettering, 15px high; .name: an app without a drawn logo, its name in plain type */
+.wtitle{position:absolute;inset:0;width:max-content;margin:0 auto;display:flex;align-items:flex-start;justify-content:center;pointer-events:none;font:500 13px var(--sans);color:var(--ink2);white-space:nowrap}
+body.inactive .wtitle{color:var(--mute)}
+.wlogo{display:flex;align-items:baseline;height:16px;margin-top:5px;color:var(--ink);transform:translateY(6px)}
+.wtitle.two .wlogo{transform:none}
+.wlogo svg{display:block;flex:none;height:15px;overflow:visible}
+.wlogo .mark{width:16px;height:16px;margin-right:6.35px;transform:translateY(1.75px)}
+.wlogo .dot{fill:var(--blue)}
+.wsub{position:absolute;left:50%;top:26px;transform:translateX(-50%);max-width:calc(100vw - 300px);font:500 11px/14px var(--sans);letter-spacing:.01em;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.tbar .fsbtn{width:26px;height:26px;margin:0 8px 0 auto}
+.fsbtn svg{width:14px;height:14px}
+.fsbtn .co,body.fs .fsbtn .ex{display:none}
+body.fs .fsbtn .co{display:inline}
+.lights{display:flex;gap:8px;width:70px;flex:none;justify-content:center;padding:4px 8px;border-radius:99px;--lgdrop:0 2px 8px rgba(0,0,0,.3)}
+.lights button{width:12px;height:12px;border-radius:50%;border:.5px solid rgba(0,0,0,.14);padding:0;display:grid;place-items:center;cursor:default}
+.lights .m{background:#febc2e}.lights .z{background:#28c840}.lights .c{background:#ff5f57}
+.lights svg{width:8px;height:8px;opacity:0;fill:none;stroke:rgba(0,0,0,.55);stroke-width:1.1;stroke-linecap:round}
+.lights .f{fill:rgba(0,0,0,.55);stroke:none}
+.lights:hover svg{opacity:1}
+body.inactive .lights button{background:var(--fill);border-color:transparent}
+.rz{position:fixed;top:0;z-index:60}
+.rz.n{left:10px;right:10px;height:4px;cursor:ns-resize}.rz.nw{left:0;width:10px;height:10px;cursor:nwse-resize}.rz.ne{right:0;width:10px;height:10px;cursor:nesw-resize}
+body:is(.maxed,.fs) .rz{display:none}
+.top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto) minmax(auto,1fr);align-items:center;gap:14px;height:50.85px;padding:8px 16px;max-width:1560px;margin:0 auto} /* as high as with tabs in it, whatever an app puts there */
+.top>.mid,.top>.tabs{grid-column:2;max-width:100%}
+.tright{grid-column:3;justify-self:end;display:flex;align-items:center;gap:8px}
+.tabs{display:flex;padding:3px;border-radius:99px;min-width:0;overflow-x:auto;overflow-y:hidden}
+.tabs::-webkit-scrollbar{width:0;height:0}
+.tabs.ovf{-webkit-mask-image:linear-gradient(90deg,transparent,#000 22px,#000 calc(100% - 22px),transparent);mask-image:linear-gradient(90deg,transparent,#000 22px,#000 calc(100% - 22px),transparent)}
+.tabs button{position:relative;z-index:1;border:0;background:none;color:var(--ink2);font-size:13px;font-weight:500;padding:5px 12px;border-radius:99px;white-space:nowrap;cursor:pointer}
+.tabs button:hover{background:rgba(255,255,255,.06)}
+.tabs button.on{background:none;color:var(--ink);-webkit-text-stroke:.35px currentColor}
+.tabs .lens{position:absolute;z-index:0;left:0;top:3px;bottom:3px;border-radius:99px;pointer-events:none;background:linear-gradient(180deg,rgba(255,255,255,.20),rgba(255,255,255,.08));
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -1px 1px rgba(255,255,255,.12),inset 0 0 0 .5px rgba(255,255,255,.18),0 2px 10px rgba(0,0,0,.35),0 0 18px rgba(120,150,255,.18)}
+:root.light .tabs .lens{background:linear-gradient(180deg,#fff,rgba(255,255,255,.75));box-shadow:inset 0 1px 0 #fff,0 0 0 .5px rgba(0,0,0,.06),0 2px 8px rgba(0,0,0,.12)}
+
+/* ---- buttons, fields, switches: 31px pills; no blur, they may lie on cards */
+:is(.btn,.iconbtn,.pill,.x,.tabs button,.seg button){transition:transform .35s var(--spring),background-color .2s var(--ease)}
+:is(.btn,.iconbtn,.x,.tabs button,.seg button):active:not(:disabled,[aria-disabled=true]){transform:scale(.96)}
+.pill:active{transform:scale(.98)}
+:is(button,input,select,textarea):disabled,.btn[aria-disabled=true]{opacity:.45;cursor:default} /* aria-disabled: busy, but the focus stays on it */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:31px;padding:6px 14px;border:0;border-radius:99px;background-color:var(--ctl);background-image:var(--lgsheen);box-shadow:var(--ctlsh);color:var(--ink);font-size:13px;font-weight:500;line-height:1.45;white-space:nowrap;cursor:pointer}
+.btn:not(.primary,.danger):hover:not(:disabled,[aria-disabled=true]){background-color:var(--ctlh)}
+.btn.small{font-size:12px}
+.btn.primary{background:var(--blue);color:#fff;box-shadow:0 0 14px var(--glow)}
+:root.light .btn.primary:hover:not(:disabled,[aria-disabled=true]){background:color-mix(in srgb,var(--blue) 88%,#000)}
+.btn.danger{background:var(--red);color:#fff;box-shadow:none}
+.iconbtn{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;border-radius:50%;color:var(--ink);cursor:pointer;flex:none}
+.iconbtn:hover:not(:disabled){background-color:rgba(255,255,255,.12)}
+:root.light .iconbtn:hover:not(:disabled){background-color:rgba(255,255,255,.7)}
+.iconbtn.on{color:var(--blue);background-color:var(--fill)}
+.ic{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.x{display:grid;place-items:center;width:24px;height:24px;flex:none;border:0;border-radius:7px;padding:0;background:var(--fill);cursor:pointer}
+.x .ic{width:12px;height:12px}
+:is(.btn,.pill) .ic.arr{width:14px;height:14px;color:#8e8e93} /* Suite.arrow(): a button that opens a list of choices, as a select has it */
+.btn:has(>.arr){padding-right:8px}
+.ic.solid{fill:currentColor} /* play, pause, a star that is on */
+.pill{display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border-radius:99px;color:var(--ink2);font-size:13px;white-space:nowrap}
+:where(input:is([type=text],[type=search],[type=number],[type=url],:not([type])),textarea){appearance:none;min-height:31px;border:0;border-radius:99px;padding:6px 13px;font-size:13px;line-height:normal;color:var(--ink);background-color:var(--ctl);box-shadow:var(--ctlsh);max-width:100%}
+:where(textarea){border-radius:14px;padding:7px 12px;line-height:1.5;resize:vertical}
+:is(input,textarea)::placeholder{color:var(--mute);opacity:1}
+input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none}
+.search{display:flex;align-items:center;gap:8px;height:31px;padding:0 8px 0 13px;border-radius:99px;background-color:var(--ctl);box-shadow:var(--ctlsh);cursor:text}
+.search input{flex:1;min-width:0;width:100%;min-height:0;height:100%;padding:0;border-radius:0;background:none;box-shadow:none}
+.search .ic{color:var(--mute)}
+input[type=search]::-webkit-search-decoration{-webkit-appearance:none}
+input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;width:14px;height:14px;flex:none;border-radius:50%;cursor:pointer;background:var(--ic-clear) center/contain no-repeat}
+kbd{font:11px var(--mono);color:var(--mute);background:var(--fill);border-radius:5px;padding:2px 6px;white-space:nowrap}
+select{appearance:none;height:31px;border:0;border-radius:99px;padding:0 28px 0 13px;font-size:13px;line-height:normal;max-width:100%;color:var(--ink);cursor:pointer;text-overflow:ellipsis;background-color:var(--ctl);background-image:var(--arr),var(--lgsheen);background-position:right 8px center,0 0;background-size:14px 14px,100% 100%;background-repeat:no-repeat;box-shadow:var(--ctlsh);transition:background-color .2s var(--ease)}
+select:hover:not(:disabled){background-color:var(--ctlh)}
+.pill select{height:auto;border-radius:0;padding:0 20px 0 0;background-color:transparent!important;background-image:var(--arr);background-position:right 0 center;background-size:14px 14px;box-shadow:none}
+.seg{position:relative;display:inline-flex;padding:2px;border-radius:99px;background:var(--fill);box-shadow:var(--ctlsh)}
+.seg button{position:relative;z-index:1;border:0;background:none;border-radius:99px;padding:4px 12px;font-size:12.5px;font-weight:500;color:var(--ink2);white-space:nowrap;cursor:pointer}
+.seg button.on{color:var(--ink)}
+.seg button.on,.seg .lens{background:var(--seg);box-shadow:0 1px 3px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.04)}
+.seg .lens{position:absolute;z-index:0;left:0;top:2px;bottom:2px;border-radius:99px;pointer-events:none}
+.seg.gliding button.on{background:none;box-shadow:none}
+.switch{position:relative;width:30px;height:18px;flex:none;border:0;border-radius:9px;padding:0;background:var(--fill);cursor:pointer;transition:background-color var(--oa-t-small) var(--oa-ease)}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform var(--oa-t-small) var(--oa-ease)}
+.switch[aria-checked=true]{background:var(--green)}
+.switch[aria-checked=true]::after{transform:translateX(12px)}
+:where(input:is([type=checkbox],[type=radio])){appearance:none;flex:none;width:17px;height:17px;margin:0;border:0;border-radius:5px;background:var(--fill) center/12px no-repeat;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 22%,transparent);vertical-align:-3px;cursor:pointer}
+:where(input[type=radio]){border-radius:50%}
+:where(input:is([type=checkbox],[type=radio])):where(:checked){background-color:var(--blue);box-shadow:none;background-image:var(--ic-check)}
+:where(input[type=radio]):where(:checked){background-image:radial-gradient(circle,#fff 0 3px,transparent 3.5px)}
+input[type=range]{appearance:none;width:clamp(90px,16vw,190px);height:4px;border-radius:9px;cursor:pointer;background:linear-gradient(90deg,var(--blue) var(--p,100%),var(--fill) var(--p,100%))}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:18px;height:18px;border-radius:50%;background:linear-gradient(180deg,rgba(255,255,255,.96),rgba(228,232,255,.78));box-shadow:inset 0 1px 0 #fff,inset 0 -2px 4px rgba(120,140,200,.28),0 0 0 .5px rgba(0,0,0,.25),0 3px 10px rgba(0,0,0,.45);transition:transform .3s var(--spring)}
+input[type=range]:active::-webkit-slider-thumb{transform:scale(1.3)}
+
+/* ---- focus: blue, inside the control, not after a press with the mouse (html.bym, set by suite.js) */
+:is(button,select,input,textarea,[tabindex]:not([tabindex="-1"])):focus-visible{outline:2px solid color-mix(in srgb,var(--blue) 80%,transparent);outline-offset:-2px}
+:root.bym :is(button,select,[tabindex],input:is([type=checkbox],[type=radio],[type=range])):focus-visible,:root .search input:focus-visible,:root .pill select:focus-visible{outline:0}
+/* a blue button: the ring lies outside it with a gap, inside blue it cannot be seen. It needs 4px of room around the button */
+.btn.primary:focus-visible{outline-offset:2px}
+.search:focus-within,:root:not(.bym) .pill:has(select:focus-visible){outline:2px solid color-mix(in srgb,var(--blue) 80%,transparent);outline-offset:-2px}
+
+/* ---- cards, rows, tables, badges, meters */
+.card{position:relative;min-width:0;background:var(--card);border-radius:var(--r);padding:22px 24px;box-shadow:var(--shadow)}
+.chead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
+.chead h3{margin:0;font-size:17px;font-weight:600;letter-spacing:-.015em}
+.kpi b{display:block;font:300 36px/1.15 var(--disp);letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.kpi span{color:var(--mute);font-size:12.5px}
+.row{display:flex;align-items:center;gap:14px;padding:11px 8px;border-radius:12px}
+.row:hover{background:var(--soft)}
+table.sheet{border-collapse:collapse;width:100%;font-size:13.5px;background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);overflow:hidden}
+.sheet th{font-weight:500;color:var(--mute);font-size:12px;text-align:left;padding:13px 16px;border-bottom:1px solid var(--line);background:var(--soft)}
+.sheet td{padding:12px 16px;border-bottom:1px solid var(--line);vertical-align:top}
+.sheet tr:last-child td{border-bottom:0}
+.sheet tr.clk{cursor:pointer}.sheet tr.clk:hover td{background:var(--soft)}
+.badge{flex:none;display:inline-block;font-size:12px;padding:3px 10px;border-radius:99px;background:var(--soft);color:var(--ink2);white-space:nowrap}
+.notice{background:var(--warnbg);color:var(--warnfg);border-radius:10px;padding:10px 14px;font-size:12.5px;overflow-wrap:anywhere}
+:is(.badge,.notice)[data-k=info]{background:var(--infobg);color:var(--infofg)}
+:is(.badge,.notice)[data-k=ok]{background:var(--okbg);color:var(--okfg)}
+:is(.badge,.notice)[data-k=warn]{background:var(--warnbg);color:var(--warnfg)}
+:is(.badge,.notice)[data-k=bad]{background:var(--badbg);color:var(--badfg)}
+.meter{height:7px;border-radius:99px;background:var(--soft);box-shadow:inset 0 0 0 1px var(--rim);overflow:hidden}
+.meter i{display:block;height:100%;width:var(--p,0%);border-radius:99px;background:var(--blue);transition:width var(--oa-t-warp) var(--oa-ease)}
+.empty{color:var(--mute);padding:26px 4px;margin:0}
+.fail b{color:var(--badfg);font-weight:600}.fail span{display:block;color:var(--mute);font-size:12.5px}
+
+/* ---- the app's own menu: for selects, buttons and a right click */
+.menu{position:fixed;z-index:310;display:flex;flex-direction:column;gap:1px;padding:5px;border-radius:13px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;outline:0;font:13px/1.35 var(--sans);background:var(--menu);color:var(--menuink);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:var(--menush)}
+.menu .item{position:relative;z-index:1;flex:none;display:flex;align-items:center;gap:8px;padding:6px 10px 6px 8px;border-radius:8px;cursor:default;white-space:nowrap}
+.menu .item span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.menu .item .ic{width:14px;height:14px}
+.menu .tick{color:var(--blue);opacity:0}
+.menu .item small{margin-left:12px;font-size:11.5px;color:var(--mute);font-variant-numeric:tabular-nums}
+.menu .find{position:sticky;top:0;z-index:2;flex:none;margin-bottom:4px;background-color:var(--card)}
+.menu .item.sel{background:color-mix(in srgb,var(--blue) 22%,transparent)}
+.menu .item.sel .tick{opacity:1}
+.menu .item.sel.act{background:color-mix(in srgb,var(--blue) 34%,transparent)}
+:root.light .menu .item.sel.act{background:transparent}
+.menu .item.danger{color:var(--badfg)}
+.menu .item[aria-disabled=true]{opacity:.45}
+.menu .hl{position:absolute;z-index:0;left:0;top:0;border-radius:8px;pointer-events:none;background:var(--menuh);transition:transform var(--oa-t-warp) var(--oa-ease)}
+.menu hr{border:0;border-top:1px solid var(--menuh);margin:4px 8px;width:calc(100% - 16px)}
+.menu .head{padding:6px 10px 3px 8px;font-size:11.5px;color:var(--mute)}
+
+/* ---- dialogs, toasts. .rim: the edge and shadow of a panel while it opens or closes (suite.js) */
+.veil{position:fixed;inset:0;z-index:200;display:flex;align-items:flex-start;justify-content:center;padding:9vh 20px 20px;overflow:auto}
+.veil::before{content:"";position:fixed;inset:0;background:rgba(0,0,0,.55);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.dialog{width:min(560px,100%);max-height:82vh;display:flex;flex-direction:column}
+.dialog.wide{width:min(1000px,100%)}
+.dialog .body{overflow:auto;min-height:0;margin:-4px;padding:4px} /* 4px: room for the ring of a button at its edge */
+.dialog .ask{margin:0 0 18px;font-size:14.5px;line-height:1.5;white-space:pre-wrap}
+.dialog .btns{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
+.toasts{position:fixed;right:16px;z-index:300;display:flex;flex-direction:column;gap:8px;align-items:flex-end;pointer-events:none}
+.toast{pointer-events:auto;display:flex;align-items:center;gap:12px;max-width:420px;padding:9px 14px;border-radius:12px;font-size:13px;background:var(--pop);color:var(--ink);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);box-shadow:0 0 0 1px var(--rim),0 8px 24px rgba(0,0,0,.3);border-left:3px solid var(--blue)}
+.toast[data-k=ok]{border-left-color:var(--green)}.toast[data-k=warn]{border-left-color:var(--orange)}.toast[data-k=error]{border-left-color:var(--red)}
+.rim{position:fixed;pointer-events:none}
+.leaving{pointer-events:none!important}
+
+/* ---- the Settings view */
+.setgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px} /* cards side by side are equally high */
+.setrow{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 0;border-top:1px solid var(--line)}
+.chead+.setrow{border-top:0;padding-top:0}
+.setrow .lab{font-weight:500}
+.setrow .hint{color:var(--mute);font-size:12.5px;margin-top:2px;max-width:380px}
+.setrow .ctl{display:flex;align-items:center;gap:8px;flex:none}
+
+/* ---- less motion, less glass, forced colours */
+:root.oa-reduced *,:root.oa-reduced ::before,:root.oa-reduced ::after{transition:none!important;animation:none!important}
+@media (prefers-reduced-motion:reduce){*,::before,::after{transition:none!important;animation:none!important}}
+@media (prefers-reduced-transparency:reduce){:is(.chrome,.tabs,.pill,.iconbtn,.lights,.menu,.toast),.veil::before{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+ :is(.chrome,.tabs,.pill,.iconbtn,.lights,.menu,.toast){background:var(--card)!important;color:var(--ink)}}
+@media (forced-colors:active){:is(.btn,.iconbtn,.search,.seg,.tabs,.switch,.card,.badge,.notice,.menu,.toast,.x){border:1px solid ButtonText}
+ :is(.seg,.tabs) button.on,.menu .item.act{outline:2px solid Highlight;outline-offset:-2px}.switch::after{background:ButtonText}}

@@ -1,0 +1,17 @@
+# Private or made on each PC: never commit
+data/
+backups/
+window-data/
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+*.log
+*.lnk
+*.db
+*.sqlite*
+*.pem
+*.pfx
+*.key
+.env*
+

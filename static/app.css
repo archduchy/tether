@@ -1,0 +1,371 @@
+:root {
+  color-scheme:dark;
+  --canvas:#111115; --card:#1a1a20; --thumb:rgba(255,255,255,.18); --bar:#0a0a0c; --ink:#f1f1f5; --ink2:#c8c8d2; --mute:#90909d; --line:#2a2a33; --soft:#22222a; --fill:rgba(255,255,255,.07);
+  --blue:#4b76ff; --btn:#4b76ff; --brand:#4b76ff; --seg:#33333d; --pop:rgba(30,30,38,.94); --glow:rgba(47,91,255,.5); --green:#16a34a; --orange:#f59e2c; --red:#e5484d;
+  --okfg:#6fdc93; --badfg:#ff8a8e; --warnfg:#f3b65a; --bluefg:color-mix(in srgb, var(--blue) 77%, var(--ink));
+  --rim:rgba(255,255,255,.06); --shadow:0 0 0 1px var(--rim), 0 1px 2px rgba(0,0,0,.3), 0 8px 28px rgba(0,0,0,.35);
+  --ctl:rgba(255,255,255,.075); --ctlh:rgba(255,255,255,.13); --ctlsh:inset 0 1px 0 rgba(255,255,255,.20), inset 0 0 0 1px rgba(255,255,255,.08);
+  --lgsheen:linear-gradient(135deg, rgba(255,255,255,.12), rgba(255,255,255,.02) 38%, rgba(255,255,255,0) 62%, rgba(255,255,255,.045));
+  --lens:linear-gradient(180deg, rgba(255,255,255,.20), rgba(255,255,255,.08));
+  --lenssh:inset 0 1px 0 rgba(255,255,255,.55), inset 0 -1px 1px rgba(255,255,255,.12), inset 0 0 0 .5px rgba(255,255,255,.18), 0 2px 10px rgba(0,0,0,.35), 0 0 18px rgba(120,150,255,.18);
+  --ring:color-mix(in srgb, var(--blue) 80%, transparent); --baredge:rgba(255,255,255,.08); --dots:rgba(255,255,255,.055);
+  /* what lies on the picture is dark in both themes */
+  --osd:rgba(17,17,21,.86); --osdink:#f1f1f5; --osdsh:inset 0 1px 0 rgba(255,255,255,.20), inset 0 0 0 1px rgba(255,255,255,.10), 0 4px 14px rgba(0,0,0,.35);
+  --ease:cubic-bezier(.25,.1,.25,1); --spring:cubic-bezier(.22,1,.36,1); --oa-ease:cubic-bezier(.35,0,.15,1);
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; --mono:ui-monospace,Consolas,monospace;
+  --st:env(safe-area-inset-top, 0px); --sr:env(safe-area-inset-right, 0px);
+  --sb:env(safe-area-inset-bottom, 0px); --sl:env(safe-area-inset-left, 0px);
+  /* set by app.js: how much of the bottom and right edge the bars (and the phone keyboard) take from the picture */
+  --kb:0px; --bottom:0px; --right:0px; --cb:0px; --clk:0px; --avail:70vh; --top:var(--st);
+  --vtop:0px;   /* how far the phone has pushed the page up while its keyboard is there */
+}
+:root.light {
+  color-scheme:light;
+  --canvas:#f5f5f7; --card:#fff; --thumb:rgba(20,20,40,.22); --bar:#f5f5f7; --ink:#1d1d1f; --ink2:#424245; --mute:#67676c; --line:rgba(60,60,67,.14); --soft:rgba(118,118,128,.10); --fill:rgba(118,118,128,.12);
+  --blue:#2f5bff; --btn:#2f5bff; --brand:#2f5bff; --seg:#fff; --pop:rgba(255,255,255,.94); --glow:rgba(47,91,255,.32); --okfg:#116d33; --badfg:#c62a30; --warnfg:#a55704;
+  --rim:rgba(0,0,0,.06); --shadow:0 0 0 .5px rgba(0,0,0,.06), 0 1px 2px rgba(0,0,0,.04), 0 6px 20px rgba(0,0,0,.05);
+  --ctl:rgba(60,60,90,.085); --ctlh:rgba(60,60,90,.14); --ctlsh:inset 0 0 0 1px rgba(40,40,70,.2), inset 0 2px 0 -1px rgba(255,255,255,.75);
+  --lgsheen:linear-gradient(135deg, rgba(255,255,255,.5), rgba(255,255,255,.1) 40%, rgba(255,255,255,0) 62%, rgba(255,255,255,.25));
+  --lens:linear-gradient(180deg, #fff, rgba(255,255,255,.75)); --lenssh:inset 0 1px 0 #fff, 0 0 0 .5px rgba(0,0,0,.06), 0 2px 8px rgba(0,0,0,.12);
+  --baredge:rgba(0,0,0,.08); --dots:rgba(0,0,0,.08);
+}
+/* on <html> and on the swatches alike */
+[data-accent="blue"] { --blue:#4b76ff; } [data-accent="violet"] { --blue:#8b53ea; } [data-accent="pink"] { --blue:#cd3595; }
+[data-accent="ocean"] { --blue:#1078c7; } [data-accent="slate"] { --blue:#5475a3; }
+:is(.light, .light *)[data-accent="blue"] { --blue:#2f5bff; } :is(.light, .light *)[data-accent="violet"] { --blue:#7b47d4; } :is(.light, .light *)[data-accent="pink"] { --blue:#b72b84; }
+:is(.light, .light *)[data-accent="ocean"] { --blue:#0969b3; } :is(.light, .light *)[data-accent="slate"] { --blue:#476797; }
+:root[data-accent] { --btn:var(--blue); --glow:color-mix(in srgb, var(--blue) 50%, transparent); }
+:root[data-accent]:not(.light) { --bluefg:color-mix(in srgb, var(--blue) 62%, var(--ink)); }
+:root.light[data-accent] { --glow:color-mix(in srgb, var(--blue) 30%, transparent); }
+
+/* iPhone only (the @supports test). iOS 26 draws a soft blurred band under the status bar, on top of the page,
+   and it reaches about 30px past the bar: the picture starts below it, or its top strip is blurred and dimmed.
+   The page can't switch that band off. With no status bar (phone sideways) --st is 0 and so is the gap. */
+@supports (-webkit-touch-callout:none) {
+  :root { --top:calc(var(--st) + min(var(--st), 34px)); }
+}
+html, body { margin:0; height:100%; background:var(--canvas); color:var(--ink);
+  font:14px/1.45 var(--sans); letter-spacing:-.006em; font-variant-numeric:tabular-nums; -webkit-font-smoothing:antialiased;
+  overflow:hidden; overscroll-behavior:none; -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent; }
+button { font:inherit; color:inherit; background:none; border:0; padding:0; margin:0; flex:none; cursor:pointer; -webkit-appearance:none; appearance:none;
+  touch-action:manipulation; }   /* quick repeated taps (Vol+, ⌫) mustn't double-tap-zoom the page */
+button:disabled { opacity:.45; }
+:is(button, a, input, textarea):focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+:is(#loginBtn, .cap.on):focus-visible { outline-offset:2px; }   /* blue on blue could not be seen */
+:root.bym :is(button, a):focus-visible { outline:0; }   /* the last input was a finger or the mouse (app.js) */
+h1, h2, h3, p, ol, dl, dd { margin:0; padding:0; }
+[hidden] { display:none !important; }
+.ic { width:22px; height:22px; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.sprite { position:absolute; }
+/* the suite's glass, and what a press looks like. .clk isn't in here: a finger rests on it, so it never shrinks */
+.cap, .action, #loginBtn, .close, .clk::before { background-color:var(--ctl); background-image:var(--lgsheen); box-shadow:var(--ctlsh); }
+.cap, .action, #loginBtn { box-sizing:border-box; min-width:0; min-height:44px; display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:6px 10px; border:0; border-radius:99px;
+  color:var(--ink); font-size:13.5px; font-weight:500; line-height:1.2; white-space:nowrap; }
+:is(.cap, .action, #loginBtn, .tool, .close, .seg button) { transition:transform .35s var(--spring), background-color .2s var(--ease); }
+:is(.cap, .action, #loginBtn, .tool, .close, .seg button, .swatches button, #showBar):active { transform:scale(.96); }
+:is(.cap, .action, .close):active { background-color:var(--ctlh); }
+#loginBtn, .cap.on { color:#fff; background:var(--btn); box-shadow:0 0 14px var(--glow); }
+.cap .ic, .action .ic { width:18px; height:18px; }
+.m-closing { pointer-events:none; }   /* on its way out (motion.js): touches go to what is behind it */
+
+/* ------------------------------------------------------------ sign-in */
+#login { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; gap:12px; padding:16px;
+  padding-top:calc(16px + var(--st)); padding-bottom:calc(16px + var(--sb));
+  padding-left:calc(16px + var(--sl)); padding-right:calc(16px + var(--sr));
+  overflow-y:auto; -webkit-overflow-scrolling:touch; }
+/* centred when it fits, scrollable from the top when it doesn't (landscape with the certificate steps open) */
+:root.light #login:not(.m-top) { background:linear-gradient(#111115 var(--st), var(--canvas) 0); }   /* the phone's status bar has white text */
+#login.m-top { z-index:30; pointer-events:none; }   /* signed in: only the card is left, closing over the picture */
+#login.m-top > :not(.signin) { visibility:hidden; }
+#login::before, #login::after { content:''; flex:1 0 0; }
+.card { position:relative; flex:none; width:100%; max-width:400px; box-sizing:border-box; border-radius:16px;
+  background:var(--card); box-shadow:var(--shadow); }
+.signin { display:flex; flex-direction:column; align-items:center; padding:28px 24px 20px; text-align:center; }
+.mark { width:60px; height:60px; margin-bottom:14px; fill:var(--ink); }   /* the drawn logo, on no tile; its dot stays blue with every accent */
+:is(.mark, .wordmark) circle { fill:var(--brand); }
+.wordmark { display:block; width:95.4px; height:26px; margin:1px 0; fill:var(--ink); }   /* the drawn name, never typed */
+.signin > p { margin-top:6px; color:var(--ink2); max-width:270px; }
+#pin { box-sizing:border-box; width:100%; height:62px; margin-top:20px; padding:0 13px; font:600 30px/1 var(--mono);
+  letter-spacing:.42em; text-indent:.42em; text-align:center; color:var(--ink); caret-color:var(--blue); background:var(--ctl); box-shadow:var(--ctlsh);
+  border:0; border-radius:16px; -webkit-appearance:none; appearance:none; -webkit-user-select:text; user-select:text; }
+#pin:focus { box-shadow:var(--ctlsh), inset 0 0 0 2px var(--ring); outline:0; }
+#pin.shake { box-shadow:inset 0 0 0 1.5px color-mix(in srgb, var(--red) 70%, transparent); }   /* a wrong PIN: it stands still, like the suite's */
+#loginBtn { width:100%; margin-top:16px; font-size:14px; }
+#loginBtn.busy { opacity:.45; pointer-events:none; }
+#loginMsg { min-height:20px; margin-top:8px; color:var(--badfg); font-size:12.5px; font-weight:500; }
+.safety { display:inline-flex; align-items:center; gap:6px; margin-top:2px; color:var(--mute); font-size:13px; }
+.safety .ic { width:15px; height:15px; color:var(--okfg); }
+.safety.open, .safety.open .ic { color:var(--warnfg); }
+#certBtn { flex:none; display:inline-flex; align-items:center; gap:6px; min-height:44px; padding:0 14px; color:var(--ink2); font-size:13px; font-weight:500; border-radius:99px; }
+#certBtn .ic { width:17px; height:17px; transition:transform .22s var(--oa-ease); }
+#certBtn[aria-expanded="true"] .ic { transform:rotate(180deg); }
+#certSteps { padding:18px; font-size:13.5px; color:var(--ink2); -webkit-user-select:text; user-select:text; }
+#certSteps b { color:var(--ink); font-weight:600; }
+#certSteps .fine { font-size:13px; }
+.steps { list-style:none; margin:14px 0; counter-reset:step; display:flex; flex-direction:column; gap:12px; }
+.steps li { position:relative; min-height:26px; padding-left:38px; counter-increment:step; }
+.steps li::before { content:counter(step); position:absolute; left:0; top:-1px; width:26px; height:26px; display:grid; place-items:center; border-radius:50%;
+  font-size:13px; font-weight:600; color:var(--bluefg); background:color-mix(in srgb, var(--blue) 14%, transparent); }
+.steps a { color:var(--bluefg); font-weight:600; }
+#certSteps h3 { margin-top:14px; font-size:14px; font-weight:600; color:var(--ink); }
+#certSteps h3 + p { margin-top:2px; }
+#certSteps .fine { margin-top:14px; }
+.dots { margin:4px 0 0; padding-left:18px; }
+.dots li { margin-top:6px; }
+.finger { display:block; margin:8px 0; padding:8px 10px; border-radius:10px; background:var(--soft); font:12px/1.65 var(--mono); color:var(--ink); }
+.finger:empty { display:none; }
+.steps .aside { display:block; margin-top:8px; font-size:13px; color:var(--mute); }
+.steps .aside:has(+ .finger:empty) { display:none; }
+.finger span { display:block; white-space:nowrap; }
+.where { display:flex; gap:10px; margin-top:12px; padding:12px; border-radius:12px; background:var(--soft); }
+.where .ic { flex:none; width:18px; height:18px; margin-top:1px; color:var(--warnfg); }
+.where .addr { display:block; margin-top:6px; overflow-wrap:anywhere; }
+
+/* ------------------------------------------------------------ the stream */
+#view { position:fixed; inset:0; background:#000; }
+/* The stage is what the bars leave free. The picture sits in it; the rest of it is a trackpad. */
+#stage { position:absolute; left:var(--sl); top:calc(var(--top) + var(--vtop)); right:max(var(--right), var(--sr)); bottom:var(--bottom); overflow:hidden; background:#000; }
+#cv { position:absolute; left:0; top:0; width:100%; height:100%; touch-action:none; }
+#pad { position:absolute; left:0; right:0; box-sizing:border-box; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px;
+  padding:12px 52px; text-align:center; pointer-events:none; color:var(--mute); background-color:var(--canvas); border-top:1px solid var(--line);
+  background-image:radial-gradient(var(--dots) 1px, transparent 1.5px); background-size:22px 22px; background-position:center; }
+#pad .ic { width:26px; height:26px; margin-bottom:2px; }
+#pad b { font-size:12px; font-weight:600; letter-spacing:.04em; color:var(--ink2); }
+#pad small { font-size:12.5px; line-height:1.45; }
+#pad.small small, #pad.small .ic { display:none; }
+/* One-thumb scrolling: a groove along the right edge of the upright trackpad. app.js places it, over the hint. It takes
+   no touches itself (the picture looks where a finger lands), so two fingers near the edge still scroll as two. */
+#scrollStrip { position:absolute; right:0; width:44px; box-sizing:border-box; padding:12px 0; display:flex; flex-direction:column; align-items:center; gap:4px; pointer-events:none; color:var(--mute); }
+#scrollStrip.short { padding-bottom:calc(62px + var(--sb)); }   /* the button that brings the toolbar back is there */
+#scrollStrip .ic { width:16px; height:16px; }
+#scrollStrip i { flex:1 1 0; min-height:0; width:6px; border-radius:99px; background:var(--ctlh); transition:background-color .2s var(--ease); }
+#scrollStrip.on { color:var(--bluefg); }
+#scrollStrip.on i { background:var(--btn); }
+/* Lock view is on: two fingers only scroll. In the corner no picture reaches, upright and sideways */
+#lockMark { position:absolute; left:8px; bottom:8px; width:36px; height:36px; display:grid; place-items:center; border-radius:50%; pointer-events:none; color:var(--osdink); background:var(--osd); box-shadow:var(--osdsh); }
+#lockMark .ic { width:18px; height:18px; }
+/* The PC's mouse pointer. app.js moves it (its hot spot is the box's top-left corner) and scales it with the zoom. */
+#cur { position:absolute; left:0; top:0; width:0; height:0; pointer-events:none; transform-origin:0 0; will-change:transform; }
+#cur svg { position:absolute; left:-12px; top:-12px; width:24px; height:24px; overflow:visible; fill:#fff; stroke:#101113; stroke-width:1.3; stroke-linejoin:round; paint-order:stroke; }
+#cur[data-k="arrow"] svg { left:-3px; top:-2px; }
+#cur[data-k="hand"] svg { left:-11.7px; top:-3.5px; }
+#cur[data-k="ns"] svg { transform:rotate(90deg); }
+#cur[data-k="nwse"] svg { transform:rotate(45deg); }
+#cur[data-k="nesw"] svg { transform:rotate(-45deg); }
+/* The trackpad's two mouse buttons, along the bottom of the stage (upright always, sideways in Trackpad mode).
+   .edge: nothing is under them, so they keep clear of the phone's home bar. */
+#clicks { position:absolute; z-index:5; left:var(--sl); right:var(--right); bottom:var(--cb); box-sizing:border-box; display:flex; height:50px;
+  background:var(--bar); box-shadow:inset 0 1px 0 var(--baredge); touch-action:none; }
+#clicks.edge { height:calc(50px + var(--sb)); padding-bottom:var(--sb); }
+/* The touch area is the whole half, the pill is only drawn. A finger on it lights it at once; held down, the blue comes up */
+.clk { position:relative; z-index:0; flex:1 1 0; min-width:0; display:flex; align-items:center; justify-content:center; color:var(--ink2); font-size:13px; font-weight:500;
+  touch-action:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+.clk::before, .clk::after { content:''; position:absolute; z-index:-1; inset:3px 4px; border-radius:99px; }
+.clk::after { background:var(--btn); clip-path:inset(100% 4% 0 round 99px); transition:clip-path .22s var(--oa-ease); }
+.clk.down { color:var(--ink); }
+.clk.down::before { background-color:var(--ctlh); }
+.clk.on { color:#fff; }
+.clk.on::after { clip-path:inset(0 round 99px); }
+#veil { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:8px; pointer-events:none; color:var(--ink2); background:var(--canvas); }
+.spinner, #status .pill::before { content:''; flex:none; width:7px; height:7px; border-radius:50%; background:var(--orange); }
+/* #status is only the place (and what a screen reader follows): in it the pill on the picture and one toast. It makes no
+   layer of its own, so the pill can lie under the sheets and the toast over them. */
+#status { position:absolute; top:calc(8px + var(--top) + var(--vtop)); left:calc(8px + var(--sl)); max-width:calc(100vw - 16px - var(--sl) - var(--sr) - var(--right)); pointer-events:none; }
+#status .pill { position:relative; z-index:10; box-sizing:border-box; display:flex; align-items:center; gap:8px; height:28px; padding:0 12px; border-radius:99px;
+  font:500 12.5px/1 var(--sans); white-space:nowrap; overflow:hidden; color:var(--osdink); background:var(--osd); box-shadow:var(--osdsh); }
+#status[data-state="ok"] .pill::before { background:var(--green); }
+#status[data-state="hold"] .pill { color:#fff; background:var(--btn); }
+#status[data-state="hold"] .pill::before { background:#fff; }
+.toast { position:fixed; z-index:30; left:calc(8px + var(--sl)); bottom:calc(var(--bottom) + 8px); box-sizing:border-box; width:fit-content; max-width:min(340px, calc(100vw - 72px - var(--sl) - var(--sr) - var(--right)));
+  padding:9px 14px; border-radius:12px; border-left:3px solid var(--blue); font-size:13px; line-height:1.4; color:var(--ink); background:var(--pop); box-shadow:0 0 0 1px var(--rim), 0 8px 24px rgba(0,0,0,.3); }
+.toast.ok { border-color:var(--green); }
+.toast.warn { border-color:var(--orange); }
+.toast.error { border-color:var(--red); }
+.locked .toast { left:calc(52px + var(--sl)); max-width:min(340px, calc(100vw - 116px - var(--sl) - var(--sr) - var(--right))); }   /* beside the lock */
+/* An open sheet is where the toast would be: then it takes the pill's place for as long as it lasts. Upright, sheets leave
+   that line free, and two lines of small print fit in it. Sideways both end where the sheet begins (only a phone as
+   small as an SE has too little room there for a toast: it takes no touches, so nothing is blocked). */
+.sheeted .toast { left:calc(8px + var(--sl)); bottom:auto; top:calc(8px + var(--top) + var(--vtop)); max-width:calc(100vw - 16px - var(--sl) - var(--sr)); padding:3px 12px; font-size:12px; line-height:14px; }
+.sheeted .pill:has(+ .toast:not([hidden])) { visibility:hidden; }
+.rail.sheeted { --free:calc(100vw - 24px - var(--sl) - max(var(--right), var(--sr)) - min(400px, 62vw)); }
+.rail[data-sheet="keys"] { --free:calc(100vw - 24px - var(--sl) - max(var(--right), var(--sr)) - min(560px, 76vw)); }
+.rail.sheeted #status { max-width:var(--free); }
+.rail.sheeted .toast { max-width:max(112px, var(--free)); overflow-wrap:anywhere; }
+
+/* The dock: a slim bar along the bottom; sideways on a phone it becomes a rail down the right edge (html.rail),
+   in the space the picture leaves anyway. No backdrop blur: over a 60 fps picture it would be redone every frame. */
+#dock { position:fixed; z-index:20; left:0; right:0; bottom:0; box-sizing:border-box; display:flex; justify-content:center; gap:2px;
+  padding:5px calc(6px + var(--sr)) calc(5px + var(--sb)) calc(6px + var(--sl)); background:var(--bar); box-shadow:inset 0 1px 0 var(--baredge); }
+#dock, .tool, #showBar { touch-action:none; }   /* a swipe or pinch on the bars must not move or zoom the page */
+.tool { flex:1 1 0; min-width:0; max-width:96px; height:46px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; border-radius:16px;
+  color:var(--ink2); font-size:11px; line-height:1.3; font-weight:500; }
+.tool span { max-width:100%; box-sizing:border-box; padding:0 2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tool:active { background:var(--fill); }
+.tool.on { color:var(--bluefg); background:color-mix(in srgb, var(--blue) 14%, transparent); }
+.tool.open { color:var(--ink); background:var(--lens); box-shadow:var(--lenssh); -webkit-text-stroke:.35px currentColor; }
+.rail #dock { left:auto; top:0; width:calc(58px + var(--sr)); flex-direction:column; justify-content:center; gap:2px;
+  padding:calc(4px + var(--st)) calc(5px + var(--sr)) calc(4px + var(--sb)) 5px; box-shadow:inset 1px 0 0 var(--baredge); }
+.rail .tool { flex:1 1 0; width:100%; max-width:none; height:auto; min-height:44px; max-height:58px; border-radius:16px; font-size:10.5px; }
+
+/* PC keys above the phone keyboard (in place of the dock while typing) */
+#strip { position:fixed; z-index:20; left:0; right:0; bottom:var(--kb); box-sizing:border-box; display:flex; gap:5px; overflow-x:auto; scrollbar-width:none;
+  /* with a real keyboard nothing is under the strip: it keeps clear of the home bar */
+  padding:6px calc(6px + var(--sr)) calc(6px + max(0px, var(--sb) - var(--kb))) calc(6px + var(--sl)); background:var(--bar); box-shadow:inset 0 1px 0 var(--baredge); }
+#strip::-webkit-scrollbar { display:none; }
+#strip, #strip .cap { touch-action:pan-x; }
+#strip .cap { position:relative; flex:1 0 auto; min-width:42px; min-height:0; height:36px; padding:0 10px; }
+#strip .cap::after { content:''; position:absolute; inset:-4px -3px; }   /* 44px to hit, 36 to see: sideways the picture needs the height */
+#showBar { position:fixed; z-index:20; right:calc(10px + var(--sr)); bottom:calc(10px + var(--sb) + var(--kb) + var(--clk)); width:44px; height:44px; display:grid; place-items:center; border-radius:50%;
+  color:var(--osdink); transition:transform .35s var(--spring); }
+#showBar::before { content:''; position:absolute; z-index:-1; inset:0; border-radius:50%; background:var(--osd); box-shadow:var(--osdsh); }
+#showBar::before, #showBar .ic { clip-path:inset(-20px round 99px); transition:clip-path .44s var(--oa-ease); }
+.kbUp #showBar { bottom:calc(10px + var(--kb)); }
+#showBar.faded::before, #showBar.faded .ic { clip-path:inset(50% round 99px); transition-duration:.22s; }   /* shrunk away until the screen is touched again; its place still takes the tap */
+
+/* Sheets: up from the dock; in from the rail when the phone is sideways */
+.sheet { position:fixed; z-index:15; left:calc(8px + var(--sl)); right:calc(8px + var(--sr)); bottom:calc(var(--bottom) + 8px); margin:0 auto; box-sizing:border-box;
+  max-width:560px; max-height:min(52vh, var(--avail) - 36px); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch;
+  padding:0 16px 16px; border-radius:16px; background:var(--card); box-shadow:var(--shadow), 0 12px 32px rgba(0,0,0,.35); }
+/* a hair see-through: Chromium paints the rounded corners of a solid box black once it scrolls */
+@supports (color:color-mix(in srgb, red, blue)) { .sheet { background:color-mix(in srgb, var(--card) 99.5%, transparent); } }
+.sheet, .sheet button { touch-action:pan-y; }
+.sheet:focus { outline:0; }   /* focused by the page, for screen readers */
+.sheet.tall { max-height:min(76vh, var(--avail) - 36px); }   /* 36 px: the line of the status pill, see .sheeted .toast */
+.rail .sheet { left:auto; top:calc(8px + var(--st) + var(--vtop)); right:calc(max(var(--right), var(--sr)) + 8px); bottom:calc(var(--bottom) + 8px); margin:0; width:min(400px, 62vw); max-width:none; max-height:none; }
+.sheet-h { position:sticky; top:0; z-index:2; display:flex; align-items:center; justify-content:space-between; padding:12px 0 8px; background:var(--card); }
+:is(.sheet-h, #certSteps) h2 { font-size:17px; font-weight:600; letter-spacing:-.015em; color:var(--ink); }
+.sheet-h .cap { position:relative; margin-left:auto; margin-right:12px; min-height:31px; height:31px; padding:0 14px; font-size:13px; }
+.sheet-h .cap .ic { width:15px; height:15px; }
+.close { position:relative; height:31px; padding:0 14px; border-radius:99px; color:var(--ink); font-size:13px; font-weight:500; }
+.close::after, .sheet-h .cap::after { content:''; position:absolute; inset:-7px -6px; }   /* 45px to hit */
+.group + .group { margin-top:14px; }
+.group > h3 { margin-bottom:6px; font-size:12px; line-height:1.3; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--mute); }
+.field > .label { display:block; margin-bottom:8px; font-size:13.5px; line-height:1.3; font-weight:500; color:var(--ink); }
+.label i { font-style:normal; font-weight:400; color:var(--mute); }
+.row { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:6px; }
+.row.n2 { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+.row.n3 { grid-template-columns:repeat(3, minmax(0, 1fr)); }
+.row.n5 { grid-template-columns:repeat(5, minmax(0, 1fr)); }
+.row.auto { grid-template-columns:repeat(auto-fill, minmax(84px, 1fr)); }
+.nav { display:grid; grid-template-columns:auto minmax(0, 1fr); gap:6px 12px; }
+.arrows { display:grid; grid-template-columns:repeat(3, 46px); grid-template-rows:repeat(2, 44px); gap:6px; }
+.arrows [data-k="up"] { grid-column:2; grid-row:1; }
+.arrows [data-k="left"] { grid-column:1; grid-row:2; }
+.arrows [data-k="down"] { grid-column:2; grid-row:2; }
+.arrows [data-k="right"] { grid-column:3; grid-row:2; }
+
+/* no boxes in the box: rows, with lines between them */
+.field, .setting, .actions { box-sizing:border-box; padding:10px 0; border-top:1px solid var(--line); }
+.group > h3 + .field, .group > h3 + .field[hidden] + .field, .group > h3 + .setting { border-top:0; }
+.field { padding-bottom:12px; }
+.seg { position:relative; display:flex; padding:2px; border-radius:99px; background:var(--fill); box-shadow:var(--ctlsh); }
+.seg button { position:relative; z-index:1; flex:1 1 0; min-width:0; height:44px; border-radius:99px; font-size:12.5px; font-weight:500; color:var(--ink2); }
+.seg button.on { color:var(--ink); }
+.seg button.on, .lens { background:var(--seg); box-shadow:0 1px 3px rgba(0,0,0,.12), 0 0 0 .5px rgba(0,0,0,.04); }
+.seg.glide button.on { background:none; box-shadow:none; }   /* motion.js moves one pill from button to button instead */
+.lens { position:absolute; left:0; top:0; border-radius:99px; pointer-events:none; }
+.setting { width:100%; min-height:54px; display:flex; align-items:center; justify-content:space-between; gap:12px; text-align:left; }
+.setting, .win { position:relative; z-index:0; }   /* a row stands still under the finger, a soft band lights up behind it */
+:is(.setting, .win)::before { content:''; position:absolute; z-index:-1; inset:3px -8px; border-radius:12px; transition:background-color .2s var(--ease); }
+:is(.setting, .win):active::before { background-color:var(--soft); }
+.setting small { display:block; margin-top:2px; color:var(--mute); font-size:12.5px; font-weight:400; }
+.setting b { font-size:13.5px; font-weight:500; }
+.knob { position:relative; flex:none; width:30px; height:18px; border-radius:9px; background:var(--fill); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent); transition:background-color .22s var(--oa-ease); }
+.knob::after { content:''; position:absolute; left:2px; top:2px; width:14px; height:14px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.25); transition:transform .22s var(--oa-ease); }
+.setting[aria-checked="true"] .knob { background:var(--green); }
+.setting[aria-checked="true"] .knob::after { transform:translateX(12px); }
+.swatches { display:flex; gap:4px; margin-left:-9px; }
+.swatches button { width:44px; height:44px; display:grid; place-items:center; transition:transform .2s var(--ease); }   /* 44px to hit, a 26px dot to see */
+.swatches button::before { content:''; width:26px; height:26px; border-radius:50%; background:var(--blue); }
+.swatches button.on::before { box-shadow:0 0 0 2px var(--card), 0 0 0 4px var(--ink); }
+.actions { display:flex; gap:6px; }
+.actions .action { flex:1 1 auto; }
+.action span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.action.danger { width:100%; }
+.action.danger, .cap.arm { color:#fff; background:var(--red); box-shadow:none; }
+
+/* Send, Windows, the keys of the program in front, This PC (extras.js) */
+:is(.cap, .action).busy { opacity:.45; pointer-events:none; }
+.note { margin-top:8px; font-size:12.5px; line-height:1.4; color:var(--mute); }
+.box { display:block; box-sizing:border-box; width:100%; height:84px; margin-bottom:8px; padding:10px 14px; resize:none; font:16px/1.35 var(--sans); color:var(--ink); caret-color:var(--blue);
+  background:var(--ctl); box-shadow:var(--ctlsh); border:0; border-radius:16px; -webkit-appearance:none; appearance:none; touch-action:pan-y; -webkit-user-select:text; user-select:text; }
+.box::placeholder { color:var(--mute); opacity:1; }
+.box:focus { outline:0; box-shadow:var(--ctlsh), inset 0 0 0 2px var(--ring); }
+.row.flow { display:flex; }
+.row.flow .cap { flex:1 1 auto; }
+.out { margin-top:10px; }
+.out .action { width:100%; margin-top:8px; }
+.pc-text { box-sizing:border-box; max-height:30vh; overflow-y:auto; overscroll-behavior:contain; padding:10px 14px; border-radius:16px; background:var(--soft); color:var(--ink);
+  font-size:14px; white-space:pre-wrap; overflow-wrap:anywhere; touch-action:pan-y; -webkit-user-select:text; user-select:text; }
+.shot { display:block; width:100%; height:auto; border-radius:10px; }
+.ups, .wins { list-style:none; margin:0; padding:0; }
+.ups li, .wins li { display:flex; align-items:center; gap:10px; border-top:1px solid var(--line); }
+.ups li:first-child { margin-top:10px; }
+.ups li { min-height:58px; padding:6px 0; }
+.ups .up { flex:1 1 0; min-width:0; }
+.ups b, .win b { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13.5px; font-weight:500; }
+.ups small, .win small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-height:17px; font-size:12.5px; line-height:1.35; color:var(--mute); }
+.win small:empty { display:none; }   /* or the title sits high, with a blank line under it */
+.ups .bad { color:var(--badfg); white-space:normal; }
+.ups .good { color:var(--okfg); }
+.ups .cap, .wins .cap { flex:none; width:44px; padding:0; }
+.track { height:4px; margin-top:5px; overflow:hidden; border-radius:99px; background:var(--fill); }
+.track i { display:block; height:100%; border-radius:99px; background:var(--btn); transform:scaleX(0); transform-origin:0 0; transition:transform .2s linear; }
+.wins li:first-child { border-top:0; }
+.win { flex:1 1 0; min-width:0; min-height:54px; padding:6px 0; text-align:left; }
+.wins .front b { color:var(--bluefg); }
+.sheet > .note { margin:0 0 8px; }
+#lookBtn { width:100%; margin-bottom:6px; }
+
+.guide { color:var(--ink2); font-size:13.5px; -webkit-user-select:text; user-select:text; }
+.guide b { color:var(--ink); font-weight:600; }
+.guide > p, .guide > section + section, .guide > section + p, .guide > p + section, .guide > .modes + p { margin-top:10px; }
+.modes { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:8px; }
+.modes section { padding:12px; border-radius:12px; background:var(--soft); }
+.modes h3 { display:flex; align-items:center; gap:7px; font-size:14px; font-weight:600; color:var(--ink); }
+.modes h3 .ic { width:18px; height:18px; color:var(--bluefg); }
+.modes p { margin-top:2px; font-size:13px; }
+.modes dl { margin-top:8px; display:grid; grid-template-columns:auto 1fr; gap:4px 12px; font-size:13px; }
+.modes dt { color:var(--ink); font-weight:600; white-space:nowrap; }
+/* at the top: iOS pushes the page up to show a text box that is behind its keyboard */
+#kb { position:fixed; left:0; top:0; width:1px; height:1px; opacity:0; font-size:16px; border:0; padding:0; resize:none; -webkit-user-select:text; user-select:text; }
+
+/* a phone would leave a tapped button lit */
+@media (hover:hover) { :is(.cap, .action, .close):not(.on, .danger, .arm):hover { background-color:var(--ctlh); } :is(.setting, .win):hover::before { background-color:var(--soft); } }
+/* on a PC's browser the sheets scroll with Keystone's bar; phones draw their own */
+@media (hover:hover) and (pointer:fine) {
+  ::-webkit-scrollbar { width:10px; height:10px; background:transparent; } ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background:transparent; } ::-webkit-scrollbar-button { display:none; width:0; height:0; }
+  ::-webkit-scrollbar-thumb { background:var(--thumb); border-radius:99px; min-height:36px; border:2px solid transparent; background-clip:padding-box; }
+}
+/* Sideways: little height, width to spare */
+@media (max-height:480px) {
+  #keys .groups { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px 16px; }
+  #keys .group + .group { margin-top:0; }
+  #keys .group.wide { grid-column:1 / -1; }
+  .rail #keys { width:min(600px, 76vw); }
+  .nav .cap { padding-left:4px; padding-right:4px; }
+  /* writing sideways: the phone keyboard leaves about 120 px, enough for the box and its buttons over the whole width */
+  .rail.kbUp #send { left:calc(8px + var(--sl)); right:calc(8px + var(--sr)); top:calc(4px + var(--vtop)); bottom:calc(var(--bottom) + 4px); width:auto; padding:6px 10px; }
+  .rail.kbUp #send .sheet-h { display:none; }
+  .rail.kbUp #send .box { height:calc(100% - 50px); min-height:44px; margin-bottom:6px; }
+  .rail.kbUp #textGroup { height:100%; }
+  .signin { padding:16px 22px 12px; }
+  .mark { width:44px; height:44px; margin-bottom:8px; }
+  #pin { height:52px; margin-top:12px; }
+}
+/* two columns only where their buttons can still be hit */
+@media (max-height:480px) and (max-width:740px) { #keys .groups { grid-template-columns:minmax(0, 1fr); } }
+/* the lowest phones: seven buttons of 44 px just fit; they only shrink where a browser bar takes even more */
+@media (max-height:345px) { .rail #dock { gap:0; } .rail .tool { min-height:38px; } }
+@media (max-width:359px) {
+  #dock { gap:0; padding-left:calc(4px + var(--sl)); padding-right:calc(4px + var(--sr)); }   /* seven buttons of 44 px */
+  #dock .tool { font-size:10px; } #dock .tool span { padding:0; }
+  .arrows { grid-template-columns:repeat(3, 44px); }
+  #pin { font-size:24px; letter-spacing:.2em; text-indent:.2em; }   /* 8 digits fit */
+  .cap, .action { padding-left:6px; padding-right:6px; font-size:13px; }
+  #powerGroup .cap { gap:3px; padding-left:2px; padding-right:2px; font-size:11.5px; } #powerGroup .cap .ic { width:15px; height:15px; }   /* "Screens off" fits its pill */
+}
+:root.still *, :root.still *::before, :root.still *::after { animation:none !important; transition:none !important; }   /* Settings > Reduce motion */
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after { animation:none !important; transition:none !important; }
+}

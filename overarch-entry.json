@@ -1,0 +1,12 @@
+{
+  "id": "tether",
+  "name": "Tether",
+  "about": "See and control this PC from your phone, at home on your own Wi-Fi.",
+  "folder": "D:\\claude\\PhoneRemote",
+  "icon": "icon/tether-1.ico",
+  "wordmark": { "dark": "logo/tether/svg/tether-wordmark-on-dark.svg", "light": "logo/tether/svg/tether-wordmark.svg", "baseline": 320 },
+  "run": ["C:\\Users\\you\\AppData\\Local\\Programs\\Python\\Python310\\pythonw.exe", "Tether.pyw"],
+  "log": "data/app.log",
+  "version": { "file": "version.json", "key": "version" },
+  "updated": { "files": ["Tether.pyw", "server.py", "pc_tools.py", "tether/*.py", "tether/page/*", "static/*"] }
+}
