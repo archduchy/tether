@@ -70,8 +70,8 @@
   let sending = false;
   function syncBox() { for (const id of ['pasteBtn', 'pasteEnterBtn', 'putBtn']) $(id).disabled = !box.value || sending; }
   box.addEventListener('input', syncBox);
-  async function put(b, paste, enter) {
-    const raw = box.value;
+  async function put(b, paste, enter, given) {
+    const raw = given || box.value;
     if (!raw || sending) return;
     // The phone's curly quotes break code and commands. In a letter or a chat they are right.
     const code = paste && front && /^(terminal|editor|studio)$/.test(front.app);
@@ -79,7 +79,7 @@
     await once(b, async () => {
       await pc('clipboard/set', { text: code ? plain(raw) : raw, paste, enter }, { ms: 20000 });
       if (paste) caretMoved();
-      if (box.value === raw) box.value = '';   // not what was written meanwhile
+      if (!given && box.value === raw) box.value = '';   // not what was written meanwhile
       notify(enter ? 'Pasted, and Enter pressed' : paste ? 'Pasted on the PC' : "On the PC's clipboard", 'ok');
     });
     sending = false; syncBox();
@@ -87,6 +87,27 @@
   $('pasteBtn').onclick = e => put(e.currentTarget, true, false);
   $('pasteEnterBtn').onclick = e => put(e.currentTarget, true, true);
   $('putBtn').onclick = e => put(e.currentTarget, false, false);
+
+  // What was copied on the phone, straight to where the PC's caret is. The phone hands it over only inside a tap, and an
+  // iPhone asks with its own "Paste" bubble first; nothing is read at any other time, and nothing of it is kept here.
+  const PHONE = (/iPhone|iPad/.exec(navigator.userAgent) || ['phone'])[0];
+  const canRead = () => able() && !!(navigator.clipboard && navigator.clipboard.readText);   // missing on plain http
+  let asks = 0;   // a bubble that was never answered must not block the button: the newest tap counts
+  function fromPhone(b) {
+    if (sending) return;
+    const mine = ++asks;
+    caretMoved();   // a word still being written goes first
+    let p;
+    try { p = navigator.clipboard.readText(); } catch (e) { p = Promise.reject(e); }   // nothing may wait before this
+    p.then(t => {
+      if (mine !== asks) return;
+      if (!t) return notify(`There is no text to paste on this ${PHONE}`, 'warn');   // nothing copied, or a picture
+      return put(b, true, false, t);
+    }, () => { if (mine === asks) notify('Not pasted'); });   // the bubble was closed
+  }
+  $('fromBtn').textContent = 'From ' + PHONE;
+  $('stripPaste').setAttribute('aria-label', 'Paste from ' + PHONE);
+  for (const id of ['fromBtn', 'stripPaste']) $(id).onclick = e => fromPhone(e.currentTarget);
 
   // ------------------------------------------------------------ Send: the PC's clipboard and a screenshot
   // An iPhone only lets a page copy or share inside the tap that asks for it, and fetching takes longer than that:
@@ -407,6 +428,7 @@
     $('sendTitle').textContent = view ? 'Screenshot' : 'Send'; $('send').setAttribute('aria-label', view ? 'Screenshot' : 'Send');
     for (const id of ['textGroup', 'fromTitle', 'clipBtn', 'fileGroup']) $(id).hidden = !pcOn;
     $('winBtn').hidden = $('powerGroup').hidden = !pcOn;
+    $('fromBtn').hidden = $('stripPaste').hidden = !canRead();
     if ((sheet === 'send' && $('sendBtn').hidden) || (sheet === 'windows' && !pcOn)) closeSheets();
     drawKeys();
     if (look && (meta.mon === look.mon || now() - look.at > 5000)) { const l = look; look = null; if (meta.mon === l.mon) zoomTo(l.r); }

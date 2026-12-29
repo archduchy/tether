@@ -29,7 +29,7 @@ LOG_CAP = 200_000
 WM_BRING = suitewin.WM_BRING
 MIN_SIZE = (340, 420)  # smaller than the kit's: this window stands beside other work
 LOOK_EVERY = 5  # seconds between two looks for other PhoneRemote servers
-FREE_SECONDS = 25  # a second start waits this long for the first one to end: on a full PC its window's program needs up to 20
+FREE_SECONDS = 45  # a second start waits this long for the first one to end: longer than the kit may take to end the window's program (30 + 10)
 IN_ORDER = ("turn_on", "turn_off", "copy")  # one after another, as clicked: the last one decides
 
 _u = ctypes.WinDLL("user32", use_last_error=True)

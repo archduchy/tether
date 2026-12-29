@@ -19,7 +19,10 @@ let zoom = 1, panX = 0, panY = 0, dpr = 1;
 let SX = 0, SY = 0, SW = 1, SH = 1;   // the stage (the space the bars leave free): where it is and its size, CSS pixels
 let held = false;                     // Keys > Hold, or the trackpad's Left button: the left mouse button stays down
 let heldRight = false;                // the trackpad's Right button, held by a double tap or a resting finger
-const mods = new Set();
+let heldMid = false;                  // the Middle button beside them, or Keys > Hold middle
+let midMods = [];                     // the keys it was pressed with
+const mods = new Set();               // Ctrl, Alt, Shift, Win: armed for the next key, click, drag or scroll
+const kept = new Set();               // those of them that stay on until they are tapped again
 // How the pointer and scrolling feel, chosen on this phone. Settings changes them through the four functions below.
 const factor = k => { const v = parseFloat(load(k)); return v >= 0.25 && v <= 4 ? v : 1; };
 let ptrSpeed = factor('ptrSpeed'), scrollSpeed = factor('scrollSpeed');   // 1 = normal
@@ -249,6 +252,7 @@ document.addEventListener('visibilitychange', () => {
     letGo();
     if (held) { held = false; send(ptr({ t: 'up', b: 'left' })); updateBar(); updateStatus(); }
     if (heldRight) { heldRight = false; send(ptr({ t: 'up', b: 'right' })); updateBar(); updateStatus(); }
+    if (heldMid) { heldMid = false; send(ptr({ t: 'up', b: 'middle' })); updateBar(); updateStatus(); }
     raw({ t: 'pause', on: true });   // no pictures for a page nobody sees (this page may keep running, e.g. while it plays sound)
     clearTimeout(checkTimer);
     return;
@@ -283,6 +287,7 @@ function raw(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
 function flush() { if (moveQ) { const m = moveQ; moveQ = null; raw(m); } }
 function send(m) {
   if (tapWait.size && /^(key|combo|text|scroll)$/.test(m.t)) commitClicks();   // ptr() does it for the pointer messages
+  if (/^(click|down|scroll)$/.test(m.t)) withMods(m);
   caretCheck(m);
   flush(); raw(m);
 }
@@ -402,15 +407,17 @@ function onCapture(m) {   // the lock screen and Windows' permission prompts can
   const was = capture;
   capture = m.ok === false ? (m.why === 'error' ? "The PC can't show its screen right now" : 'The PC is locked or asking for permission') : '';
   if (was && !capture) raw({ t: 'keyframe' });   // the picture on the page is from before
+  if (capture) dropKept();   // the lock screen: nobody can see what a key that is still on would do
   if (was !== capture) updateStatus();
 }
 function onReleased(m) {   // the PC let go of a button; without a name: of all of them
-  const l = !m.b || m.b === 'left', r = !m.b || m.b === 'right';
+  const l = !m.b || m.b === 'left', r = !m.b || m.b === 'right', mid = !m.b || m.b === 'middle';
   const drag = l && gs && (gs.pressed || gs.armed), pressed = drag && gs.pressed;
   const mouse = m.b ? mouseDown.has(m.b) : mouseDown.size > 0;
-  const was = (l && held) || (r && heldRight) || pressed || mouse;
+  const was = (l && held) || (r && heldRight) || (mid && heldMid) || pressed || mouse;
   if (l) held = false;
   if (r) heldRight = false;
+  if (mid) heldMid = false;
   if (m.b) mouseDown.delete(m.b); else mouseDown.clear();
   if (drag) dropGesture();   // the finger must come down again to drag: going on would only move the pointer
   if (!was) return updateStatus();
@@ -795,7 +802,7 @@ function trouble() {   // what is wrong with the picture on the page; '' while i
 let shownFps = 0, shownMbps = '0.0';
 function updateStatus() {
   // A button that is being held down stays on screen even with the toolbar hidden
-  const flag = held ? 'Hold' : heldRight ? 'Hold right' : gs && (gs.armed || gs.kind === 'paddrag') ? 'Drag' : '';
+  const flag = held ? 'Hold' : heldRight ? 'Hold right' : heldMid ? 'Hold middle' : gs && (gs.armed || gs.kind === 'paddrag') ? 'Drag' : '';
   const bad = trouble();
   scrollStrip.classList.toggle('on', !!gs && gs.kind === 'strip');
   if (bad) { setVeil(bad); showStatus(bad, 'wait'); }
@@ -1039,11 +1046,20 @@ const pts = e => Array.from(e.targetTouches, t => ({ x: t.clientX, y: t.clientY 
 const mid = p => ({ x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 });
 const dist = p => Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
 const buzz = () => { try { navigator.vibrate && navigator.vibrate(25); } catch (e) {} };
-const holding = () => held || heldRight;
+const holding = () => held || heldRight || heldMid;
+const isDown = b => (b === 'left' ? held : b === 'right' ? heldRight : heldMid);
+// A long press has worked: a ring around the fingertip, wide enough to be seen beside it. iPhones don't buzz for a page.
+let ringTimer = 0;
+function ringAt(x, y) {
+  const r = $('ring');
+  r.style.left = x - SX + 'px'; r.style.top = y - SY + 'px';
+  r.hidden = true; r.getBoundingClientRect(); r.hidden = false;   // its opening starts afresh
+  clearTimeout(ringTimer); ringTimer = setTimeout(() => { r.hidden = true; }, 520);
+}
 
-// A tap on Left or Right waits a moment for a second tap (see clickButton). Nothing else may reach the PC before it:
+// A tap on Left, Middle or Right waits a moment for a second tap (see clickButton). Nothing else may reach the PC before it:
 // the click would land wherever the pointer has moved to by then.
-const tapWait = new Map();     // 'left' or 'right' -> its timer
+const tapWait = new Map();     // 'left', 'middle' or 'right' -> its timer
 function commitClicks() {
   const due = [...tapWait];
   tapWait.clear();             // first: ptr() calls this too
@@ -1055,9 +1071,9 @@ function commitClicks() {
 function dropClicks() { for (const timer of tapWait.values()) clearTimeout(timer); tapWait.clear(); }
 
 function setHold(b, on) {   // keep a mouse button down, or let go of it. False: not possible, there is no connection
-  if ((b === 'left' ? held : heldRight) === on) return true;
+  if (isDown(b) === on) return true;
   if (on && !online()) return false;
-  if (b === 'left') held = on; else heldRight = on;
+  if (b === 'left') held = on; else if (b === 'right') heldRight = on; else { commitClicks(); scrollOver(); heldMid = on; midMods = on ? pointerMods() : []; }
   // A drag that pressed the left button itself keeps it down until its finger lifts, whatever Hold does meanwhile
   if (!(b === 'left' && gs && gs.pressed)) send(ptr({ t: on ? 'down' : 'up', b }));
   updateBar(); updateStatus();
@@ -1081,16 +1097,16 @@ function endGesture() {   // something else took over (the phone was turned, a s
   flush(); endDrag(); dropGesture(); updateStatus();
 }
 function letGo() {   // the page lost the screen or the focus: nothing it pressed or started may carry on at the PC
-  stopRepeat(); stopMomentum(); dropClicks();
+  stopRepeat(); stopMomentum(); dropClicks(); dropKept();
   if (gs) { flush(); endDrag(); gs = null; updateStatus(); }
   liftButtons();
   for (const b of mouseDown) send(ptr({ t: 'up', b }));   // a mouse button whose mouseup went to another window
   mouseDown.clear();
 }
 function forget() {   // the connection is gone, and with it every button the PC held down for this page
-  stopMomentum(); dropClicks(); mouseDown.clear();
+  stopMomentum(); dropClicks(); dropKept(); mouseDown.clear();
   if (!composing) resetKb();   // what was typed meanwhile never got there
-  if (held || heldRight) { held = heldRight = false; updateBar(); }
+  if (holding()) { held = heldRight = heldMid = false; updateBar(); }
   liftButtons();
   // A finger sliding on the trackpad or zooming may go on. A drag can't: there is nothing left to drag with.
   if (gs && gs.kind !== 'pad' && gs.kind !== 'two') dropGesture();
@@ -1169,10 +1185,18 @@ function movePointer(dx, dy) {   // PC pixels, fractions included
 // Dragging on the picture. The press waits a moment (see touchmove), so it is made up for here.
 function startDrag() {
   const q = norm(gs.sx, gs.sy), at = { x: q.x, y: q.y }, press = !holding();
-  send(ptr(press ? { t: 'down', b: 'left', ...at } : { t: 'move', ...at }, { ...at }));
+  if (onlyMid()) {
+    // The middle button turns or slides the view of a 3D program by how far the pointer goes: jumping to the finger
+    // with it down would throw the view about. So up, and down again at the finger, with the same keys.
+    if (pointerMods().length) midMods = pointerMods();
+    send(ptr({ t: 'up', b: 'middle' }));
+    send(ptr({ t: 'down', b: 'middle', ...at, ...(midMods.length && { mods: midMods }) }, { ...at }));
+    spendMods(pointerMods());
+  } else send(ptr(press ? { t: 'down', b: 'left', ...at } : { t: 'move', ...at }, { ...at }));
   gs.kind = 'drag'; gs.pressed = press;
   dragTo(gs.px, gs.py);
 }
+const onlyMid = () => heldMid && !held && !heldRight;
 function dragTo(x, y) {
   const q = norm(x, y), cx = clamp(q.x, 0, 1), cy = clamp(q.y, 0, 1);
   queueMove(ptr({ t: 'move', x: cx, y: cy }, { x: cx, y: cy }));
@@ -1224,6 +1248,7 @@ cv.addEventListener('touchstart', e => {
   // two-finger tap comes after the first has done that, so it asks the first.
   const quiet = !!momentum || sheetOpen() || (p.length > 1 && !!gs && !!gs.quiet);
   closeSheets(); stopMomentum();
+  if (p.length === 1) scrollOver();
   endDrag();   // a drag whose finger was lifted off the stage never got its touchend here
   if (!frame) { gs = { kind: 'done' }; return; }   // nobody can see what they would hit
   if (p.length === 1) {
@@ -1237,10 +1262,10 @@ cv.addEventListener('touchstart', e => {
       if (gs !== g0 || g0.kind !== 'pending' || holding()) return;   // a click or a press would let go of what is held
       if (g0.pad) {   // trackpad: armed for a drag; the button only goes down once the finger slides
         if (g0.far > 3) g0.slow = true;   // it hasn't stayed put, it is only slow
-        else if (!g0.quiet) { g0.armed = true; buzz(); updateStatus(); }
+        else if (!g0.quiet) { g0.armed = true; buzz(); ringAt(g0.px, g0.py); updateStatus(); }
       } else if (!g0.quiet) {   // on the picture: right-click there
         const q = norm(g0.sx, g0.sy);
-        send(ptr({ t: 'click', b: 'right', x: q.x, y: q.y }, { x: q.x, y: q.y })); buzz();
+        send(ptr({ t: 'click', b: 'right', x: q.x, y: q.y }, { x: q.x, y: q.y })); buzz(); ringAt(g0.sx, g0.sy);
         g0.kind = 'done';
       }
     }, pad ? 400 : 550);
@@ -1356,7 +1381,7 @@ function touchEnd(e) {
       // A second tap near the first lands on exactly the same PC pixel: a finger wobbles more than the
       // 4 pixels Windows allows between the two clicks of a double-click.
       if (lastTap && now - lastTap.t < 500 && Math.hypot(gs.sx - lastTap.x, gs.sy - lastTap.y) < 12) q = lastTap.q;
-      if (inside(q)) {   // with a button held, a click would let go of it
+      if (inside(q) && !onlyMid()) {   // with a button held, a click would let go of it. (Middle: see startDrag)
         send(ptr(holding() ? { t: 'move', x: q.x, y: q.y } : { t: 'click', b: 'left', x: q.x, y: q.y }, { x: q.x, y: q.y }));
         lastTap = { x: gs.sx, y: gs.sy, t: now, q };
       }
@@ -1382,15 +1407,15 @@ cv.addEventListener('touchcancel', e => {
 // Safari ignores user-scalable=no in a tab: a pinch on the bars would zoom the whole page. The sign-in page may be zoomed.
 document.addEventListener('gesturestart', e => { if (!$('view').hidden) e.preventDefault(); }, { passive: false });
 
-// ------------------------------------------------------------ the trackpad's Left and Right buttons
+// ------------------------------------------------------------ the trackpad's Left, Middle and Right buttons
 // A tap clicks. A finger kept on one holds that mouse button down for as long (another finger slides: a drag).
 // A double tap leaves it down until the next tap. A single tap's click waits a moment for a second tap, so a
 // double tap reaches the PC as one press, not as a double-click followed by a press.
 const DOUBLE_MS = 280, PRESS_MS = 200;
-const buttons = [];   // the state of both, with what each can do
+const buttons = [];   // the state of each, with what it can do
 function clickButton(el, b) {
   const s = { down: false, pid: null, mode: '', pressTimer: 0, touched: -1e9 };
-  const isHeld = () => (b === 'left' ? held : heldRight);
+  const isHeld = () => isDown(b);
   el.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
@@ -1435,6 +1460,7 @@ function liftButtons() { for (const s of buttons) s.lift(true); }   // as if the
 // would start wherever the pointer has got to by the time the press is sure.
 function pressNow() { for (const s of buttons) if (s.pressTimer) s.press(); }
 clickButton($('lcBtn'), 'left');
+clickButton($('mcBtn'), 'middle');
 clickButton($('rcBtn'), 'right');
 
 // Mouse on the phone page (desktop browser or tablet with a mouse): direct control
@@ -1464,9 +1490,10 @@ cv.addEventListener('wheel', e => { e.preventDefault(); if (frame) send({ t: 'sc
 // iPhone, iPad or Mac: their keyboards have Option and Cmd, and their browsers close a text box with its keyboard
 const APPLE = /iPhone|iPad|iPod|Mac/.test(navigator.userAgent);
 function sendKeys(keys) {   // names from the PC's key list, or single characters; armed Ctrl/Alt/Shift/Win go along once
+  commitClicks(); scrollOver();   // a click still waiting, or a scroll just over, has had its keys: a W after Ctrl and scroll is no Ctrl+W
   const all = [...new Set([...mods, ...keys])];
   send(all.length > 1 ? { t: 'combo', keys: all } : { t: 'key', key: all[0] });
-  if (mods.size) clearMods();
+  if (mods.size) spendMods();
 }
 const sendKey = name => sendKeys(name.split('+'));
 const plain = s => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');   // iOS Smart Punctuation's curly quotes
@@ -1475,6 +1502,7 @@ function sendText(s) {   // the PC takes at most 500 characters a message
   for (let i = 0; i < cps.length; i += 500) send({ t: 'text', s: cps.slice(i, i + 500).join('') });
 }
 function typeText(s) {   // armed Ctrl/Alt/Shift/Win apply to the next key only, never to a whole inserted word
+  commitClicks(); scrollOver();
   if (!mods.size) return sendText(s);
   const [first, ...rest] = Array.from(plain(s));
   const k = first === ' ' ? 'space' : first === '\n' ? 'enter' : first.toLowerCase();   // Win+Space too
@@ -1487,12 +1515,59 @@ function typeText(s) {   // armed Ctrl/Alt/Shift/Win apply to the next key only,
 }
 function syncMods() {   // Ctrl/Alt/Shift/Win appear both in the Keys sheet and above the phone keyboard
   document.querySelectorAll('[data-mod]').forEach(b => {
-    const on = mods.has(b.dataset.mod);
-    b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+    const on = mods.has(b.dataset.mod), stays = kept.has(b.dataset.mod);
+    b.classList.toggle('on', on); b.classList.toggle('kept', stays); b.setAttribute('aria-pressed', on);
+    if (stays) b.setAttribute('aria-label', b.textContent + ', stays on'); else b.removeAttribute('aria-label');
   });
   updateBar();
 }
-function clearMods() { mods.clear(); syncMods(); }
+function spendMods(used = [...mods]) {   // they went along once; what was tapped twice stays
+  for (const m of used) if (!kept.has(m)) mods.delete(m);
+  modTap.m = '';   // a tap after this is a first one
+  syncMods();
+}
+function dropKept() {   // nobody is looking any more: nothing may still be on when the phone is picked up again
+  if (!kept.size) return;
+  for (const m of kept) { mods.delete(m); midMods = midMods.filter(k => k !== m); }
+  kept.clear(); syncMods();
+}
+// Tap: on for the next thing. A second tap right after it: on until it is tapped again
+const KEEP_MS = 400;
+let modTap = { m: '', at: -1e9 };
+function tapMod(m) {
+  commitClicks();   // what was done before this tap is done without it
+  const lit = mods.has(m);
+  stopMomentum(); scrollOver();
+  caretMoved();   // or the phone's keyboard, seeing a word there, would put a space first: that would be Ctrl+Space
+  const now = performance.now(), twice = modTap.m === m && now - modTap.at < KEEP_MS;
+  modTap = { m, at: now };
+  if (kept.has(m)) { kept.delete(m); mods.delete(m); modTap.m = ''; midMods = midMods.filter(k => k !== m); }   // the next drag with Middle is without it
+  else if (lit && !mods.has(m)) modTap.m = '';   // still lit from a scroll: this tap was to switch it off, and that has happened
+  else if (twice) { mods.add(m); kept.add(m); modTap.m = ''; }
+  else if (!mods.delete(m)) mods.add(m);
+  syncMods();
+}
+// The same keys for clicks, drags and scrolling. Not Win: let go of alone, it opens the Start menu
+const pointerMods = () => ['ctrl', 'shift', 'alt'].filter(m => mods.has(m));
+function withMods(m) {
+  const scroll = m.t === 'scroll';
+  if (!scroll) scrollOver();
+  if (m.mods) return;
+  const k = pointerMods();
+  if (!k.length) return;
+  m.mods = k;   // the PC lets go of them by itself, whatever becomes of this page
+  if (scroll) scrolling(); else spendMods(k);
+}
+let scrollTimer = 0;   // a scroll is many messages: its keys are spent once it has come to rest
+function scrolling() {
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(() => (momentum || (gs && /^(two|strip)$/.test(gs.kind)) ? scrolling() : scrollOver()), 400);
+}
+function scrollOver() {
+  if (!scrollTimer) return;
+  clearTimeout(scrollTimer); scrollTimer = 0;
+  spendMods(pointerMods());
+}
 
 // The hidden text box holds PAD (so that Backspace always has something to delete) and after it what was typed last.
 // The phone's keyboard needs that: it only puts a space before the next swiped word or dictated phrase when it sees
@@ -1547,10 +1622,11 @@ function diffKb() {
     add = put + was.slice(Math.max(PAD.length, end));
     v = PAD + add; caret = PAD.length + put.length;
   }
+  scrollOver();
   const armed = mods.size > 0;
   boxing = true;
   try {
-    for (let k = 0; k < gone; k++) sendKey('backspace');
+    for (let k = 0; k < gone; k++) k ? send({ t: 'key', key: 'backspace' }) : sendKey('backspace');   // Ctrl that stays on goes with one
     if (add) typeText(add);
   } finally { boxing = false; }
   if (armed) return resetKb();   // that was a shortcut, not text
@@ -1676,11 +1752,13 @@ function updateBar() {
   setIcon($('modeBtn'), mode === 'direct' ? 'tap' : 'pad');
   setLabel($('modeBtn'), mode === 'direct' ? 'Tap' : 'Trackpad');
   setOn($('holdBtn'), held);
-  setOn($('lcBtn'), held); setOn($('rcBtn'), heldRight);
+  setOn($('holdMidBtn'), heldMid);
+  setOn($('lcBtn'), held); setOn($('mcBtn'), heldMid); setOn($('rcBtn'), heldRight);
   // Armed Ctrl/Alt/Shift/Win and a held button stay visible on the Keys button after its sheet closes
   const armed = [...mods].map(m => m[0].toUpperCase() + m.slice(1)).join('+');
-  setLabel($('keysBtn'), armed || (held ? 'Hold' : 'Keys'));
-  $('keysBtn').classList.toggle('on', !!armed || held);
+  setLabel($('keysBtn'), armed || (held || heldMid ? 'Hold' : 'Keys'));
+  $('keysBtn').classList.toggle('on', !!armed || held || heldMid);
+  $('keysBtn').classList.toggle('kept', kept.size > 0);
   setIcon($('soundBtn'), wantSound ? 'sound' : 'mute');
   setOn($('soundBtn'), wantSound);
   $('soundBtn').hidden = meta.audio === false;
@@ -1773,11 +1851,12 @@ $('soundBtn').onclick = () => {
   updateBar();
 };
 $('holdBtn').onclick = () => setHold('left', !held);
+$('holdMidBtn').onclick = () => setHold('middle', !heldMid);
 document.querySelectorAll('[data-click]').forEach(b => b.onclick = () => {   // at the pointer, wherever it is
   const which = b.dataset.click, button = which === 'double' ? 'left' : which;
   // Held: letting go of it is the rest of a click already. Another one on top would open a second menu.
-  if ((button === 'left' && held) || (button === 'right' && heldRight)) return setHold(button, false);
-  if (which === 'double') { send(ptr({ t: 'click', b: 'left' })); send(ptr({ t: 'click', b: 'left' })); }
+  if (isDown(button)) return setHold(button, false);
+  if (which === 'double') { commitClicks(); scrollOver(); const k = pointerMods(); for (let i = 0; i < 2; i++) send(ptr(k.length ? { t: 'click', b: 'left', mods: k } : { t: 'click', b: 'left' })); spendMods(k); }
   else send(ptr({ t: 'click', b: which }));
 });
 $('monSeg').onclick = e => { const b = e.target.closest('[data-mon]'); if (b) chooseMon(Number(b.dataset.mon)); };
@@ -1854,12 +1933,7 @@ function pressKey(b) {
   sendKey(b.dataset.k);
 }
 document.querySelectorAll('[data-k]').forEach(b => b.onclick = () => pressKey(b));
-document.querySelectorAll('[data-mod]').forEach(b => b.onclick = () => {
-  const m = b.dataset.mod;
-  caretMoved();   // or the phone's keyboard, seeing a word there, would put a space first: that would be Ctrl+Space
-  mods.has(m) ? mods.delete(m) : mods.add(m);
-  syncMods();
-});
+document.querySelectorAll('[data-mod]').forEach(b => b.onclick = () => tapMod(b.dataset.mod));
 // Keep the bars' and sheets' buttons from stealing focus from the hidden textarea, so the phone keyboard stays up.
 document.querySelectorAll('.sheet, #dock, #strip, #showBar').forEach(p => p.addEventListener('mousedown', e => {
   if (!e.target.closest('#typeBtn, #doneBtn, .guide, .pc-text, .shot, input, textarea')) e.preventDefault();

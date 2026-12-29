@@ -166,6 +166,11 @@ h1, h2, h3, p, ol, dl, dd { margin:0; padding:0; }
 .clk.down::before { background-color:var(--ctlh); }
 .clk.on { color:#fff; }
 .clk.on::after { clip-path:inset(0 round 99px); }
+.clk.mid { flex:0 0 76px; }   /* seldom used: Left and Right keep the room for thumbs */
+/* A long press has worked: shown around the finger, so wider than one. Blue with a dark and a light edge, for any picture */
+#ring { position:absolute; width:92px; height:92px; margin:-46px 0 0 -46px; box-sizing:border-box; border-radius:50%; border:3px solid var(--blue);
+  box-shadow:0 0 0 1.5px rgba(255,255,255,.75), inset 0 0 0 1.5px rgba(0,0,0,.45); pointer-events:none; animation:ring .5s var(--oa-ease) both; }
+@keyframes ring { 0% { opacity:0; transform:scale(.55); } 35%, 65% { opacity:1; transform:none; } 100% { opacity:0; transform:scale(1.08); } }
 #veil { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:8px; pointer-events:none; color:var(--ink2); background:var(--canvas); }
 .spinner, #status .pill::before { content:''; flex:none; width:7px; height:7px; border-radius:50%; background:var(--orange); }
 /* #status is only the place (and what a screen reader follows): in it the pill on the picture and one toast. It makes no
@@ -232,7 +237,7 @@ h1, h2, h3, p, ol, dl, dd { margin:0; padding:0; }
 .sheet:focus { outline:0; }   /* focused by the page, for screen readers */
 .sheet.tall { max-height:min(76vh, var(--avail) - 36px); }   /* 36 px: the line of the status pill, see .sheeted .toast */
 .rail .sheet { left:auto; top:calc(8px + var(--st) + var(--vtop)); right:calc(max(var(--right), var(--sr)) + 8px); bottom:calc(var(--bottom) + 8px); margin:0; width:min(400px, 62vw); max-width:none; max-height:none; }
-.sheet-h { position:sticky; top:0; z-index:2; display:flex; align-items:center; justify-content:space-between; padding:12px 0 8px; background:var(--card); }
+.sheet-h { position:sticky; top:0; z-index:2; display:flex; align-items:center; justify-content:space-between; margin:0 -16px; padding:12px 16px 8px; background:var(--card); }
 :is(.sheet-h, #certSteps) h2 { font-size:17px; font-weight:600; letter-spacing:-.015em; color:var(--ink); }
 .sheet-h .cap { position:relative; margin-left:auto; margin-right:12px; min-height:31px; height:31px; padding:0 14px; font-size:13px; }
 .sheet-h .cap .ic { width:15px; height:15px; }
@@ -246,6 +251,14 @@ h1, h2, h3, p, ol, dl, dd { margin:0; padding:0; }
 .row.n2 { grid-template-columns:repeat(2, minmax(0, 1fr)); }
 .row.n3 { grid-template-columns:repeat(3, minmax(0, 1fr)); }
 .row.n5 { grid-template-columns:repeat(5, minmax(0, 1fr)); }
+.row.more { margin-top:6px; }
+/* One line to swipe sideways. It runs out to the sheet's edges, so the key cut off there shows that there are more */
+.row.swipe { display:flex; margin:0 -16px; padding:0 16px; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; }
+.row.swipe::-webkit-scrollbar { display:none; }
+.row.swipe .cap { flex:0 0 49px; }   /* so that on every iPhone's width one is cut in the middle */
+.row.swipe, .row.swipe .cap { touch-action:pan-x pan-y; }
+.cap.kept, .tool.kept span { text-decoration:underline 2px; text-underline-offset:4px; }   /* Ctrl and such that stay on */
+#dock .tool.kept span { text-decoration-thickness:1.5px; text-underline-offset:2px; padding-bottom:3px; margin-bottom:-3px; }   /* what sticks out of the word's line is cut off here */
 .row.auto { grid-template-columns:repeat(auto-fill, minmax(84px, 1fr)); }
 .nav { display:grid; grid-template-columns:auto minmax(0, 1fr); gap:6px 12px; }
 .arrows { display:grid; grid-template-columns:repeat(3, 46px); grid-template-rows:repeat(2, 44px); gap:6px; }
@@ -291,7 +304,7 @@ h1, h2, h3, p, ol, dl, dd { margin:0; padding:0; }
   background:var(--ctl); box-shadow:var(--ctlsh); border:0; border-radius:16px; -webkit-appearance:none; appearance:none; touch-action:pan-y; -webkit-user-select:text; user-select:text; }
 .box::placeholder { color:var(--mute); opacity:1; }
 .box:focus { outline:0; box-shadow:var(--ctlsh), inset 0 0 0 2px var(--ring); }
-.row.flow { display:flex; }
+.row.flow { display:flex; flex-wrap:wrap; }
 .row.flow .cap { flex:1 1 auto; }
 .out { margin-top:10px; }
 .out .action { width:100%; margin-top:8px; }

@@ -643,13 +643,17 @@ class First(Temp):
         super().tearDown()
 
     def test_waits_until_the_first_has_ended(self):
-        self.end = 1024.0
+        self.end = 1044.0
         self.assertTrue(self.two.first())
         self.assertEqual(self.boxes, [])
 
+    def test_waits_longer_than_the_window_may_take_to_end(self):
+        from tether import shellwin
+        self.assertGreater(tw.FREE_SECONDS, shellwin.END_LIMIT + shellwin.KILL_LIMIT)
+
     def test_says_so_when_it_never_does(self):
         self.assertFalse(self.two.first())
-        self.assertTrue(25 <= self.now[0] - 1000 < 26, self.now[0])
+        self.assertTrue(45 <= self.now[0] - 1000 < 46, self.now[0])
         self.assertEqual(len(self.boxes), 1)
         self.assertIn("another start holds the lock", (self.dir / "app.log").read_text(encoding="utf-8"))
 

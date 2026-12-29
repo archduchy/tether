@@ -161,12 +161,14 @@ def in_files(folder: Path, secrets: list[str]) -> list[str]:
 
 
 def clean(folder: Path) -> bool:
-    for _ in range(40):  # the window's program lets go of its profile a moment after the window is gone
+    end = time.monotonic() + 45  # on a full PC Windows took up to 23 s to clear the window's program away (measured 2026-12-29)
+    while True:
         shutil.rmtree(folder, ignore_errors=True)
         if not folder.exists():
             return True
+        if time.monotonic() > end:
+            return False
         time.sleep(0.25)
-    return False
 
 
 def main(argv=None) -> int:

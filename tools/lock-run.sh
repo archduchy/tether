@@ -5,10 +5,11 @@ cd "$(dirname "$0")/.." || exit 1
 PY="C:/Users/you/AppData/Local/Programs/Python/Python310/python.exe"
 SHOTS="${SHOTS:-D:/claude/PhoneRemote/docs/shots-look-2026-12-24}"   # SHOTS=<folder> for other pictures
 # waits up to an hour for the lock and always gives it back
-hold() { who=$1; shift; sh "D:/claude/claude app/work/shell/with-lock.sh" "$who" "$@"; }
+# HAVE_LOCK=1: the caller holds it already, for several parts in one turn
+hold() { who=$1; shift; if [ -n "$HAVE_LOCK" ]; then "$@"; return; fi; sh "D:/claude/claude app/work/shell/with-lock.sh" "$who" "$@"; }
 case "$1" in
   phone)  hold tether-phone timeout 300 node tools/shoot-phone.mjs "$SHOTS" ;;
-  touch)  hold tether-touch timeout 300 node tools/touch-check.mjs ;;
+  touch)  hold tether-touch timeout 540 node tools/touch-check.mjs $2 ;;
   early)  hold tether-early timeout 300 "$PY" -B Tether.pyw --selftest-early ;;
   page)   hold tether-page timeout 400 node --test tests/tether-page.test.mjs ;;
   self)   hold tether-selftest timeout 300 "$PY" -B Tether.pyw --selftest ;;

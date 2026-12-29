@@ -440,8 +440,15 @@ def button(name, down):
     return _send(_mouse(BUTTONS[name][0 if down else 1])) > 0
 
 
-UNRELEASED = {}  # button -> when to give up: Windows refused its "up", so it is sent again until it is taken
+HOLD_KEYS = ("ctrl", "shift", "alt")  # what a tap, a drag or a scroll may be made with. Win isn't: let go of alone, it opens Start
+KEYS_DOWN = {}  # such a key -> how many holds of it there are: two phones may drag with Shift, and the first to end lets the other keep it
+KEYS_LOCK = threading.RLock()  # pasting (send_text) runs in a thread of its own
+JUST_UP = {}  # such a key -> when it was let go of last (see retry_releases)
+UNRELEASED = {}  # button or key -> when to give up: Windows refused its "up", so it is sent again until it is taken
 RELEASE_FOR = 60  # seconds of trying. Later than that, it would end a drag made with the PC's own mouse
+LOOK_FOR = 3      # seconds after a key's "up" in which it is looked at whether it really is up
+user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+user32.GetAsyncKeyState.restype = ctypes.c_short
 
 
 def press(name):
@@ -452,29 +459,81 @@ def press(name):
     return True
 
 
+def release(name):
+    """Sends the "up" of a button or of one of HOLD_KEYS; False if Windows didn't take it."""
+    return _send(_vk_events(name, True)) != 0 if name in HOLD_KEYS else button(name, False)
+
+
 def let_go(name):
-    if button(name, False) is False:
+    if release(name) is False:
         UNRELEASED[name] = time.monotonic() + RELEASE_FOR
 
 
+def hold_key(name):
+    """Presses one of HOLD_KEYS until free_key; False if Windows refused."""
+    with KEYS_LOCK:
+        if name not in KEYS_DOWN:
+            if _send(_vk_events(name, False)) == 0:
+                return False
+            UNRELEASED.pop(name, None)
+        KEYS_DOWN[name] = KEYS_DOWN.get(name, 0) + 1
+        return True
+
+
+def free_key(name):
+    with KEYS_LOCK:
+        left = KEYS_DOWN.pop(name, 0) - 1
+        if left > 0:
+            KEYS_DOWN[name] = left
+        elif left == 0:
+            let_go(name)
+            JUST_UP[name] = time.monotonic()
+
+
+def hold_keys_of(m):
+    """The keys a pointer message is to be made with. Anything but the fixed names, each at most once, and the whole
+    message is refused."""
+    mods = m.get("mods", [])
+    if type(mods) is not list or len(mods) > len(HOLD_KEYS) or any(type(k) is not str or k not in HOLD_KEYS for k in mods):
+        raise ValueError("not a key to hold")
+    return tuple(k for k in HOLD_KEYS if k in mods)
+
+
 async def retry_releases():
-    """A button let go while the lock screen or a UAC prompt was up is still down for Windows afterwards."""
+    """A button or key let go while the lock screen or a UAC prompt was up is still down for Windows afterwards."""
     while True:
         await asyncio.sleep(0.5)
+        for name, at in list(JUST_UP.items()):
+            with KEYS_LOCK:  # Windows may drop an "up" without a word while a program run as administrator is in front
+                if name not in KEYS_DOWN and name not in UNRELEASED and user32.GetAsyncKeyState(VK[name]) < 0:
+                    UNRELEASED[name] = time.monotonic() + RELEASE_FOR
+            if time.monotonic() - at > LOOK_FOR:
+                JUST_UP.pop(name, None)
         if not UNRELEASED:
             continue
         locked, now = desktop_locked(), time.monotonic()
         for name, give_up in list(UNRELEASED.items()):
             if locked:  # no use yet; the minute starts when the desktop is back
                 UNRELEASED[name] = now + RELEASE_FOR
-            elif button(name, False) is not False or now > give_up:
+            elif release(name) is not False or now > give_up:
                 UNRELEASED.pop(name, None)
+                if name in HOLD_KEYS and now <= give_up:
+                    JUST_UP.setdefault(name, now)
 
 
 def let_go_of_all():
-    """The last thing this program does: no button stays down behind it."""
-    for name in {b for c in list(CLIENTS) for b in list(c.held)} | set(UNRELEASED):
+    """The last thing this program does: no button and no key stays down behind it."""
+    for name in {b for c in list(CLIENTS) for b in list(c.held)} | (set(UNRELEASED) - set(HOLD_KEYS)):
         button(name, False)
+    for name in set(KEYS_DOWN) | (set(UNRELEASED) & set(HOLD_KEYS)):  # after the buttons: a copy with Ctrl stays a copy
+        release(name)
+
+
+def end_scrolls():
+    """Before anything else is typed or clicked, whichever way it comes: the keys of a scroll that has just stopped go
+    up, or the next word would be typed with Ctrl."""
+    for c in list(CLIENTS):
+        c.free("scroll")
 
 
 @ctypes.WINFUNCTYPE(wt.BOOL, wt.DWORD)
@@ -503,7 +562,8 @@ def _vk_events(name, up):
 
 def combo(names):
     """Presses the keys together. A sign such as - or + is looked up in the PC's own keyboard layout. A key that
-    can't be found sends nothing at all: Win+<nothing> would open the Start menu."""
+    can't be found sends nothing at all: Win+<nothing> would open the Start menu. A key that a drag is being made with
+    stays as it is: the combination's own "up" would end it."""
     keys = []
     for n in names:
         if n in VK:
@@ -517,13 +577,17 @@ def combo(names):
             keys.append(found & 0xFF)
         else:
             return
-    if keys:
-        _send(*[_vk_events(k, False) for k in keys], *[_vk_events(k, True) for k in reversed(keys)])
+    with KEYS_LOCK:  # pasting does this in a thread: no scroll with Ctrl may begin in between
+        end_scrolls()
+        keys = [k for k in keys if k not in KEYS_DOWN]
+        if keys:
+            _send(*[_vk_events(k, False) for k in keys], *[_vk_events(k, True) for k in reversed(keys)])
 
 
 def type_text(text):
     """Types text as Unicode key events, about 64 characters to a SendInput call (one call per character made a
     pasted sentence cost hundreds of calls)."""
+    end_scrolls()
     events = []
     for ch in text:
         if ch == "\n":
@@ -1147,9 +1211,14 @@ class H264:
             raise RuntimeError("no H.264 encoder: " + "; ".join(errors))
         self.size, self.want = (w, h), (w, h, mbps, fps)
         self.pts, self.config = -1, None
+        self.heads = {}  # time stamp -> head, of the pictures still in the encoder
+        self.more = []   # what encode() gave out beside the picture it returned
 
     def encode(self, img, head, key=False):
-        """BGRA image -> (binary message or None, decoder config dict or None). `head` goes after the kind byte."""
+        """BGRA image -> (binary message or None, decoder config dict or None). `head` goes after the kind byte.
+        An encoder that hands pictures out late (h264_amf, on a busy PC) may give none this time and two the next: the
+        ones after the first are in `more` then, in order. Each is a message of its own: a phone's decoder takes one
+        message for one picture."""
         # The picture's own memory, not a copy: copying took longer than encoding. Nobody writes to a picture once it's made.
         vf = av.VideoFrame.from_numpy_buffer(img, "bgra")
         if self.cc.pix_fmt != "bgra":
@@ -1158,19 +1227,41 @@ class H264:
         vf.pts = self.pts
         if key:
             vf.pict_type = av.video.frame.PictureType.I
-        nals = [n for p in self.cc.encode(vf) for n in split_nals(bytes(p))]
-        sps = next((n for n in nals if n[0] & 31 == 7), None)
-        pps = next((n for n in nals if n[0] & 31 == 8), None)
-        if sps and pps:
-            self.config = self._config(sps_no_reorder(sps), pps)
-        slices = [n for n in nals if 1 <= n[0] & 31 <= 5]
-        if not slices:
-            return None, None
-        key = any(n[0] & 31 == 5 for n in slices)
-        parts = [bytes([H264_KEY if key else H264_DELTA]), head]
-        for n in slices:
-            parts += [len(n).to_bytes(4, "big"), n]
-        return b"".join(parts), (self.config if key else None)
+        self.heads[self.pts] = head
+        if len(self.heads) > 60:  # an encoder with time stamps of its own
+            self.heads = {self.pts: head}
+        made = [one for p in self.cc.encode(vf) for one in self._pictures(bytes(p), p.pts, head)]
+        self.more = made[1:]
+        return made[0] if made else (None, None)
+
+    def _head_of(self, pts, newest):
+        """Which part of the screen the picture with this time stamp shows: not always the newest one's."""
+        head = self.heads.get(pts, newest)
+        if pts is not None:
+            self.heads = {t: h for t, h in self.heads.items() if t > pts}  # no picture overtakes another
+        return head
+
+    def _pictures(self, packet, pts, newest):
+        """The pictures in what the encoder gave out in one go, each as (message, config or None)."""
+        made, sps, pps = [], None, None
+        known, head = pts in self.heads, self._head_of(pts, newest)
+        for n in split_nals(packet):
+            kind = n[0] & 31
+            if kind == 7:
+                sps = n
+            elif kind == 8:
+                pps = n
+            if sps and pps:
+                self.config, sps, pps = self._config(sps_no_reorder(sps), pps), None, None
+            if not 1 <= kind <= 5:
+                continue
+            if not made or (len(n) > 1 and n[1] & 0x80):  # its first block is number 0: a new picture begins
+                key = kind == 5
+                if made and known:  # the packet's time stamp is its first picture's; this is the one after it
+                    head = self._head_of(min(self.heads, default=None), newest)
+                made.append(([bytes([H264_KEY if key else H264_DELTA]), head], self.config if key else None))
+            made[-1][0].extend((len(n).to_bytes(4, "big"), n))
+        return [(b"".join(parts), config) for parts, config in made]
 
     def _config(self, sps, pps):
         avcc = bytes([1, sps[1], sps[2], sps[3], 0xFF, 0xE1]) + len(sps).to_bytes(2, "big") + sps
@@ -1664,6 +1755,7 @@ class AutoQuality:
         return level
 
 
+SCROLL_KEYS_FOR = 0.3  # seconds the keys of a scroll stay down after its last message
 POINTER_MSGS = {"move", "rel", "down", "up", "click", "scroll"}
 INPUT_MSGS = POINTER_MSGS | {"key", "combo", "text"}
 
@@ -1733,6 +1825,8 @@ class Client:
         self.pictured = False  # it has been sent a picture
         self.front = None      # the program in front, as last told to it
         self.held = set()
+        self.keys = {}  # what for ("click", "scroll" or the held button) -> the keys of HOLD_KEYS it is made with
+        self.scroll_end = None  # the timer that lets go of a scroll's keys
         self.astray = True  # the mouse pointer may be on a screen this phone isn't showing
         self.brought = -math.inf  # when it was last brought to this phone's screen
         self.seq = 0  # the phone numbers its pointer messages; "cur" tells it the last one that has taken effect
@@ -1833,9 +1927,10 @@ class Client:
         return screen, rect, key, Picture(img, head, screen, level, gen, video), found if waited else None
 
     def encode(self, pic):
-        """Runs on the phone's second worker: Picture -> (message, H.264 decoder config or None, whether the picture
-        has to follow once more as H.264), or None if it couldn't be sent. Every picture this returns must be sent or be made up
-        for with a key request: the ones after it build on it."""
+        """Runs on the phone's second worker: Picture -> ([(message, H.264 decoder config or None), ...], whether the
+        picture has to follow once more as H.264), or None if nothing can be sent. Mostly one message; two when the
+        encoder was late with one. Every one this returns must be sent, in order, or be made up for with a key request:
+        the ones after it build on it."""
         if pic.video and clock() >= self.h264_at:
             want = (pic.img.shape[1], pic.img.shape[0], QUALITY[pic.level][2], self.fps)
             try:
@@ -1845,7 +1940,7 @@ class Client:
                     self.enc = kept
                 if self.enc is None:
                     if not self.pictured:  # something to look at while the encoder opens
-                        return self._quick_jpeg(pic), None, True
+                        return [(self._quick_jpeg(pic), None)], True
                     self.enc = SHELF.open(want)
                     self.better_at, self.better_in = clock() + self.BETTER_IN, self.BETTER_IN
                 elif SHELF.second_best(self.enc) and clock() >= self.better_at:
@@ -1854,8 +1949,10 @@ class Client:
                     self.better_at = clock() + self.better_in
                 wanted = self.key_requests
                 key = self.live is not self.enc or wanted != self.keys_made
-                data, config = self.enc.encode(pic.img, pic.head, key)
-                if data is None or (key and data[0] != H264_KEY):
+                made = [self.enc.encode(pic.img, pic.head, key), *self.enc.more]
+                while made and (made[0][0] is None or (key and made[0][0][0] != H264_KEY)):
+                    made.pop(0)
+                if not made:
                     # Nothing yet, or something the phone's decoder can't follow without a key frame: not sent, and the
                     # next picture asks for one again. (An encoder that hands pictures out one late does this once.)
                     self.misses += 1
@@ -1865,7 +1962,7 @@ class Client:
                 if key:
                     self.live, self.keys_made = self.enc, wanted
                 self.fails = self.misses = 0
-                return data, config, False
+                return made, False
             except Exception as e:
                 # A graphics driver restart, sleep: usually a new encoder works. Not at once every time, though, as each
                 # try holds everything up; pictures go out as JPEG meanwhile.
@@ -1876,7 +1973,7 @@ class Client:
                 if self.fails in (1, 3):
                     print(f"[!] H.264 encoding failed ({e}); sending JPEG "
                           + ("instead" if self.fails > 1 else "for a moment"))
-        return encode_jpeg(pic.img, pic.level, pic.head), None, False
+        return [(encode_jpeg(pic.img, pic.level, pic.head), None)], False
 
     def _quick_jpeg(self, pic):
         """The first picture of a connection, small: a full-size JPEG would hold up the key frame behind it."""
@@ -1955,6 +2052,9 @@ class Client:
 
     def act(self, t, m):
         """Mouse and keyboard messages: the only place a phone's message turns into input on this PC."""
+        mods = hold_keys_of(m) if t in ("down", "click", "scroll") else ()  # first: a refused message does nothing
+        if t in ("down", "up", "click"):
+            end_scrolls()
         self.screen.next_gdi = 0.0  # without fast capture: look at once what it did
         if self.astray and t in ("rel", "down", "click", "scroll") and "x" not in m:
             self.bring_pointer()
@@ -1985,13 +2085,18 @@ class Client:
                 if at:
                     move_to(*at)
                 if t == "down":
-                    if press(b):
+                    try:
+                        down = self.hold(b, mods) and press(b)
+                    except Exception:
+                        self.free(b)
+                        raise
+                    if down:
                         self.held.add(b)
                     else:  # the lock screen or a UAC prompt is up: the phone mustn't think it holds something
+                        self.free(b)
                         self.tell({"t": "released", "b": b})
                 elif b in self.held:  # else the PC let go of it already; a second right "up" could open a menu
-                    self.held.discard(b)
-                    let_go(b)
+                    self.drop(b)
         elif t == "click":
             b = m.get("b", "left")
             if b in BUTTONS:
@@ -1999,9 +2104,21 @@ class Client:
                 self.take(b)
                 if at:
                     move_to(*at)
-                if b not in self.held and press(b):  # while it holds this button, a click would let go of it
-                    let_go(b)
+                if b not in self.held:  # while it holds this button, a click would let go of it
+                    try:
+                        if self.hold("click", mods) and press(b):
+                            let_go(b)
+                    finally:
+                        self.free("click")
         elif t == "scroll":
+            if mods != self.keys.get("scroll", ()):
+                end_scrolls()
+            if not self.hold("scroll", mods):
+                return
+            if mods:  # they stay down until the scroll is over: pressing Shift 60 times a second would bring up Sticky Keys
+                if self.scroll_end is not None:
+                    self.scroll_end.cancel()
+                self.scroll_end = asyncio.get_running_loop().call_later(SCROLL_KEYS_FOR, self.free, "scroll")
             wheel(max(min(int(m.get("dy", 0)), 2400), -2400), max(min(int(m.get("dx", 0)), 2400), -2400))
         elif t == "key":
             combo([str(m["key"])])
@@ -2018,15 +2135,47 @@ class Client:
         """Before this phone uses button b: ends another phone's hold of it, and tells that phone."""
         other = self.holder(b)
         if other not in (None, self):
-            other.held.discard(b)
-            let_go(b)
+            other.drop(b)
             other.tell({"t": "released", "b": b})
 
+    def hold(self, what, mods):
+        """Presses the keys that go with `what` until free(what). False, and none of them is down, if Windows refuses."""
+        was, now = self.keys.pop(what, ()), []
+        for k in mods:
+            if not hold_key(k):
+                break
+            now.append(k)
+        for k in was:  # after pressing: a key it goes on with isn't let go of in between
+            free_key(k)
+        if now:
+            self.keys[what] = tuple(now)
+        if len(now) < len(mods):
+            self.free(what)
+            return False
+        return True
+
+    def free(self, what):
+        if what == "scroll":
+            timer, self.scroll_end = self.scroll_end, None
+            if timer is not None:
+                timer.cancel()
+        for k in reversed(self.keys.pop(what, ())):
+            free_key(k)
+
+    def drop(self, b):
+        """Lets go of button b, and then of the keys it was held with: a drag with Ctrl copies only if Ctrl is still down
+        at the drop."""
+        self.held.discard(b)
+        let_go(b)
+        self.free(b)
+
     def release_buttons(self):
-        """Lets go of every mouse button this phone is holding; True if there was one."""
-        held, self.held = list(self.held), set()
+        """Lets go of every mouse button this phone is holding, and of every key; True if there was a button."""
+        held = list(self.held)
         for b in held:
-            let_go(b)
+            self.drop(b)
+        for what in list(self.keys):
+            self.free(what)
         return bool(held)
 
     def close(self):
@@ -2076,24 +2225,25 @@ async def stream(ws, c):
         if made is None:
             c.force = True
             return
-        data, config, again = made
+        messages, again = made
         if c.outdated(pic) or not c.running.is_set():  # it changed its mind while this was encoded
             c.key_requests += 1  # what follows it can't be decoded without it, so that starts afresh
             c.force = True
             return
-        if config:
-            await ws.send_json(config)
-        c.link.sent(len(data))
-        c.pictured = True
-        now = clock()
-        await ws.send_bytes(data)
-        c.auto.blocked += clock() - now  # only takes time when the connection is backed up
+        for data, config in messages:
+            if config:
+                await ws.send_json(config)
+            c.link.sent(len(data))
+            c.pictured = True
+            now = clock()
+            await ws.send_bytes(data)
+            c.auto.blocked += clock() - now  # only takes time when the connection is backed up
         if again:
             c.force = True
         if not pic.again:
-            c.auto.sent += 1
+            c.auto.sent += len(messages)
             if data[0] != JPEG_FRAME:
-                settle.changed(len(data))
+                settle.changed(max(len(d) for d, _ in messages))
 
     def sent(task):
         c.moved.set()  # it may have been given up: then no acknowledgement will come to say there is room

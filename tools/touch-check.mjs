@@ -1,13 +1,16 @@
 // Real fingers (touch events of a headless Chrome) on the phone page at iPhone sizes, against the stand-in PC: what
 // version 1.4.0 added. Nothing is clicked or typed on this PC, and the clipboard is a stand-in too.
-//   sh tools/lock-run.sh touch
+//   sh tools/lock-run.sh touch [iPhone|small|large|sideways]
+// It gives the lock back after 8 minutes whatever happens.
 import assert from 'node:assert/strict';
 import { browser, sleep } from 'file:///D:/claude/claude%20app/kit/check/cdp.mjs';
 import { state, srv, url, init, CHECK } from './phone-stand-in.mjs';
 const br = await browser(), failed = [];
 let done = 0;
+const sizes = [['iPhone', 390, 844], ['small', 320, 568], ['large', 430, 932], ['sideways', 844, 390]].filter(([n]) => !process.argv[2] || n === process.argv[2]);
+setTimeout(async () => { console.log(`too slow: ${done} passed, ${failed.length} failed`); await br.close(); process.exit(1); }, 480000).unref();
 try {
-  for (const [size, w, h] of [['iPhone', 390, 844], ['small', 320, 568], ['large', 430, 932], ['sideways', 844, 390]]) {
+  for (const [size, w, h] of sizes) {
     const p = await br.page(url, { w, h, dpr: 2, init: init({ theme: 'dark' }), wait: 900 });
     await p.s('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     const touch = (type, points) => p.s('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
@@ -23,7 +26,7 @@ try {
     const words = l => l.map(m => m.t + (m.b ? ':' + m.b : '') + (m.key ? ':' + m.key : '') + (m.mods ? ' [' + m.mods.join('+') + ']' : '')).filter((x, i, a) => x !== a[i - 1]);
     const keys = async on => { if (await p.eval(`sheet==='keys'`) !== on) { await tap('#keysBtn'); await sleep(600); } };
     const settle = async () => { await sleep(650); await sent(); };
-    const check = async (name, work) => { try { await settle(); await work(); done++; } catch (e) { failed.push(`${size}: ${name}: ${e.message.split('\n').slice(0, 6).join(' ')}`); } };
+    const check = async (name, work) => { const t = Date.now(); try { await p.eval('mods.clear();kept.clear();syncMods();closeSheets();0'); await settle(); await work(); done++; console.log(`ok ${size}: ${name} (${Date.now() - t} ms)`); } catch (e) { failed.push(name); console.log(`FAILED ${size}: ${name}: ${e.message.split('\n').slice(0, 12).join(' ')}`); } };
     const pic = await p.eval(`(()=>{const g=geom();return {x:SX+g.ox+g.pw/2,y:SY+g.oy+g.ph/2}})()`), arm = async k => { await keys(true); await tap(`#keys [data-mod="${k}"]`); await keys(false); };
 
     await check('a tap with Ctrl, once', async () => {
@@ -45,6 +48,7 @@ try {
       assert.equal(await p.eval(`getComputedStyle(document.querySelector('#keys [data-mod="ctrl"]')).textDecorationLine`), 'underline');
       assert.equal(await p.eval('kept.has("ctrl") && visualViewport.scale'), 1);
       assert.equal(await p.eval(`getComputedStyle(document.querySelector('#keysBtn span')).textDecorationLine`), 'underline');
+      assert.ok(await p.eval(`parseFloat(getComputedStyle(document.querySelector('#keysBtn span')).paddingBottom)`) >= 3, 'the line in the bar is cut off');
       await keys(false); for (let i = 0; i < 2; i++) { await tapAt(pic.x, pic.y); await sleep(600); }
       assert.deepEqual((await sent()).map(m => String(m.mods)), ['ctrl', 'ctrl']);
       await keys(true); await tap('#keys [data-mod="ctrl"]'); assert.equal(await p.eval('mods.size+kept.size'), 0); await keys(false);
@@ -52,7 +56,7 @@ try {
     await check('the ring comes at the finger, wider than it, and goes; it takes no touches', async () => {
       const x = pic.x + 40, y = pic.y - 20;
       await touch('touchStart', [[x, y]]); await sleep(400); assert.equal(await p.eval(`document.getElementById('ring').hidden`), true, 'too early');
-      await p.eval(`new Promise(r=>{const t=setInterval(()=>{if(!document.getElementById('ring').hidden){clearInterval(t);r(0)}},8)})`);
+      await p.eval(`new Promise((r,no)=>{setTimeout(()=>no(new Error('no ring')),3000);const t=setInterval(()=>{if(!document.getElementById('ring').hidden){clearInterval(t);r(0)}},8)})`);
       const at = await p.eval(`(()=>{const n=document.getElementById('ring'),a=n.getAnimations();a.forEach(x=>{x.pause();x.currentTime=250});const r=n.getBoundingClientRect(),o={x:r.left+r.width/2,y:r.top+r.height/2,w:r.width,op:getComputedStyle(n).opacity,top:document.elementFromPoint(${x},${y}).id,n:a.length};return o})()`);
       assert.ok(Math.abs(at.x - x) < 1 && Math.abs(at.y - y) < 1 && at.w > 80 && at.op === '1' && at.top === 'cv' && at.n === 1, JSON.stringify(at));
       await touch('touchEnd', []); await sleep(700); assert.equal(await p.eval(`document.getElementById('ring').hidden`), true);
@@ -67,6 +71,10 @@ try {
       await keys(true); await p.eval(`document.querySelector('#fnRow').scrollIntoView({block:'center'});0`); await sleep(100);
       const row = await boxOf('#fnRow'), room = await p.eval(`(()=>{const n=document.querySelector('#fnRow');return n.scrollWidth-n.clientWidth})()`);
       if (room > 0) {
+        const shown = await p.eval(`(()=>{const e=document.querySelector('#keys').getBoundingClientRect().right;return [...document.querySelectorAll('#fnRow .cap')].map(b=>{const r=b.getBoundingClientRect();return (e-r.left)/r.width}).find(x=>x<1)})()`);
+        assert.ok(shown > .2 && shown < .85, 'the key at the edge does not show that there are more: ' + shown);
+        const over = await p.eval(`(()=>{const k=document.querySelector('#keys'),n=document.querySelector('#fnRow'),h=k.querySelector('.sheet-h').getBoundingClientRect(),was=k.scrollTop;k.scrollTop+=n.getBoundingClientRect().top-h.top-4;const y=n.getBoundingClientRect().top+20,hit=document.elementFromPoint(k.getBoundingClientRect().right-6,y),in_=y<h.bottom;k.scrollTop=was;return [in_,!!hit.closest('.sheet-h')]})()`);
+        assert.ok(!over[0] || over[1], 'a key shows beside the heading');
         for (let i = 0; i < 6; i++) { await slide([[row.x + 90, row.y]], [[row.x - 90, row.y]], 10); await sleep(250); }
         assert.ok(await p.eval(`document.querySelector('#fnRow').scrollLeft`) > room - 2, 'it did not get to the end');
       }
@@ -104,5 +112,5 @@ try {
     await p.close();
   }
 } finally { await br.close(); srv.close(); }
-console.log(`${done} passed, ${failed.length} failed`); if (failed.length) console.log(failed.join('\n'));
+console.log(`${done} passed, ${failed.length} failed`);
 process.exit(failed.length ? 1 : 0);

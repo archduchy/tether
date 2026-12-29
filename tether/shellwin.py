@@ -35,7 +35,9 @@ STALL_LIMIT = 30.0  # a message the window program does not take: it hangs and i
 GUARD_LIMIT = 5.0   # no answer from guard: the request is refused
 CLOSE_WAIT = 3.0    # the window stays this long for calls that still run
 CALL_LIMIT = 8.0    # and the app this long after it
-END_LIMIT = 10.0    # for the window program to put its profile away
+END_LIMIT = 30.0    # for the window program to end: page and storage are done in 0.5 s, but on a full PC Windows took up to 23 s to
+                    # clear it away (graphics part and main program, measured 2026-12-29); stopping it doesn't make that shorter
+KILL_LIMIT = 10.0   # and this long after it was stopped
 LOST_LIMIT = 1.0    # the same when it ended by itself or hangs: it puts nothing away any more, and its helpers would take 10 s
 LOOK_EVERY = 0.5    # how often it is checked that the window is still there while its program says nothing
 _k = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -108,6 +110,7 @@ class Shell:
         self.running, self.calls = 0, threading.Condition()
         self.shown, self.loaded, self.gone, self.has_window = (threading.Event() for _ in range(4))
         self.focused = self.closed = False  # closed: the window went the usual way, its program did not just die
+        self.ended_itself = False  # it ended the pipe too: its last act
         self.laps: dict[str, int] = {}
 
     # ---- start and end
@@ -178,12 +181,17 @@ class Shell:
         if not self.calls_done(CALL_LIMIT):
             self.log(f"window: {self.running} call(s) of the page still running after {CALL_LIMIT:.0f} s, left behind")
         self.line.put(None)
+        clean, begun = self.closed and self.ended_itself, time.monotonic()
         limit = END_LIMIT if self.closed or self.leaving else LOST_LIMIT
         if not self._ended(limit):
-            self.log(f"window: its program had not ended after {limit:.0f} s and was stopped")
+            if clean:  # the page's last change is on disk 0.03 s after the pipe's end (never stop it at once: that lost some); then it
+                self.laps["stopped"] = 1  # only waits for turns, 3 s to over 90 s on a full PC. No fault; the times stay in laps
+            else:
+                self.log(f"window: its program had not ended after {limit:.0f} s and was stopped")
             self.kill()
             self.job.close()  # its helpers too
-            self._ended(END_LIMIT)
+            self._ended(KILL_LIMIT)
+        self.laps["ended"] = round((time.monotonic() - begun) * 1000)
         self.job.close()
 
     def _ended(self, limit: float) -> bool:
@@ -273,7 +281,7 @@ class Shell:
                 for line in lines:
                     self._take(json.loads(line))
         except (EOFError, OSError):
-            pass
+            self.ended_itself = self.closed
         except Exception:  # noqa: BLE001
             self.log(traceback.format_exc())
         finally:
