@@ -11,6 +11,7 @@ APP_ID = "PhoneRemote.Window"
 ROOT = Path(__file__).resolve().parent.parent
 LAUNCHER = "Tether.pyw"
 ICON = "icon/tether-1.ico"  # a new icon needs a new file name: Windows remembers the old picture by it
+ICON_PHONE = "icon/tether-1-phone.ico"  # beside the clock while a phone is connected: the same with a green dot (tools/make-phone-ico.py)
 
 
 def version(root: Path = ROOT) -> str:

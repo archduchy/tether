@@ -36,7 +36,7 @@ const made = app => runs.get(app).all.length;
 function clean(app, what = '') {
   assert.equal(count(app), 0, what + ': nothing runs');
   assert.equal(app.get('Motion.running()'), 0, what + ': nothing is remembered');
-  for (const id of ['keys', 'more', 'help', 'install', 'dock', 'strip', 'clicks', 'showBar', 'veil', 'statusPill', 'toast', 'lockMark']) {
+  for (const id of ['keys', 'more', 'help', 'install', 'dock', 'strip', 'clicks', 'showBar', 'veil', 'statusPill', 'toast', 'lockMark', 'fitView']) {
     const n = app.$('#' + id);
     assert.ok(!n.classList.contains('m-closing') && !n.inert, `${what}: ${id} takes touches again`);
     assert.equal(n.style.right + n.style.bottom, '', `${what}: ${id} is not pinned`);

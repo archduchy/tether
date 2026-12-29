@@ -144,6 +144,11 @@ h1, h2, h3, p, ol, dl, dd { margin:0; padding:0; }
 /* Lock view is on: two fingers only scroll. In the corner no picture reaches, upright and sideways */
 #lockMark { position:absolute; left:8px; bottom:8px; width:36px; height:36px; display:grid; place-items:center; border-radius:50%; pointer-events:none; color:var(--osdink); background:var(--osd); box-shadow:var(--osdsh); }
 #lockMark .ic { width:18px; height:18px; }
+/* Zoomed in: back to the whole screen. 44 px to hit, 36 to see; the lock moves over for it */
+#fitView { position:absolute; left:4px; bottom:4px; width:44px; height:44px; display:grid; place-items:center; border-radius:50%; isolation:isolate; color:var(--osdink); touch-action:none; }
+#fitView::before { content:''; position:absolute; z-index:-1; inset:4px; border-radius:50%; background:var(--osd); box-shadow:var(--osdsh); }
+#fitView .ic { width:18px; height:18px; }
+.zoomed #lockMark { left:52px; }
 /* The PC's mouse pointer. app.js moves it (its hot spot is the box's top-left corner) and scales it with the zoom. */
 #cur { position:absolute; left:0; top:0; width:0; height:0; pointer-events:none; transform-origin:0 0; will-change:transform; }
 #cur svg { position:absolute; left:-12px; top:-12px; width:24px; height:24px; overflow:visible; fill:#fff; stroke:#101113; stroke-width:1.3; stroke-linejoin:round; paint-order:stroke; }
@@ -187,6 +192,8 @@ h1, h2, h3, p, ol, dl, dd { margin:0; padding:0; }
 .toast.warn { border-color:var(--orange); }
 .toast.error { border-color:var(--red); }
 .locked .toast { left:calc(52px + var(--sl)); max-width:min(340px, calc(100vw - 116px - var(--sl) - var(--sr) - var(--right))); }   /* beside the lock */
+.zoomed .toast { left:calc(52px + var(--sl)); max-width:min(340px, calc(100vw - 116px - var(--sl) - var(--sr) - var(--right))); }   /* beside the Fit button */
+.zoomed.locked .toast { left:calc(96px + var(--sl)); max-width:min(340px, calc(100vw - 160px - var(--sl) - var(--sr) - var(--right))); }
 /* An open sheet is where the toast would be: then it takes the pill's place for as long as it lasts. Upright, sheets leave
    that line free, and two lines of small print fit in it. Sideways both end where the sheet begins (only a phone as
    small as an SE has too little room there for a toast: it takes no touches, so nothing is blocked). */
@@ -304,6 +311,10 @@ h1, h2, h3, p, ol, dl, dd { margin:0; padding:0; }
   background:var(--ctl); box-shadow:var(--ctlsh); border:0; border-radius:16px; -webkit-appearance:none; appearance:none; touch-action:pan-y; -webkit-user-select:text; user-select:text; }
 .box::placeholder { color:var(--mute); opacity:1; }
 .box:focus { outline:0; box-shadow:var(--ctlsh), inset 0 0 0 2px var(--ring); }
+.box.line { height:44px; margin:0; padding:0 14px; border-radius:99px; text-overflow:ellipsis; }
+#ownBtn, .action.wide { width:100%; margin-top:8px; }
+#ownRow:empty + #ownBtn { margin-top:0; }
+#ownRow .cap { overflow:hidden; text-overflow:ellipsis; }
 .row.flow { display:flex; flex-wrap:wrap; }
 .row.flow .cap { flex:1 1 auto; }
 .out { margin-top:10px; }
@@ -314,10 +325,10 @@ h1, h2, h3, p, ol, dl, dd { margin:0; padding:0; }
 .ups, .wins { list-style:none; margin:0; padding:0; }
 .ups li, .wins li { display:flex; align-items:center; gap:10px; border-top:1px solid var(--line); }
 .ups li:first-child { margin-top:10px; }
-.ups li { min-height:58px; padding:6px 0; }
-.ups .up { flex:1 1 0; min-width:0; }
-.ups b, .win b { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13.5px; font-weight:500; }
-.ups small, .win small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-height:17px; font-size:12.5px; line-height:1.35; color:var(--mute); }
+:is(.ups li, .mine) { min-height:58px; padding:6px 0; }
+:is(.ups, .mine) .up { flex:1 1 0; min-width:0; }
+:is(.ups, .mine, .win) b { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13.5px; font-weight:500; }
+:is(.ups, .mine, .win) small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-height:17px; font-size:12.5px; line-height:1.35; color:var(--mute); }
 .win small:empty { display:none; }   /* or the title sits high, with a blank line under it */
 .ups .bad { color:var(--badfg); white-space:normal; }
 .ups .good { color:var(--okfg); }

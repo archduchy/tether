@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+import winreg
 from ctypes import wintypes as W
 from pathlib import Path
 
@@ -119,6 +120,10 @@ class Hand:
 
     def there(self):
         return bool(u.IsWindow(W.HWND(self.h)) and u.IsWindowVisible(W.HWND(self.h)))
+
+    def ended_for_good(self):
+        """Closing is settled first; the window goes a moment later."""
+        return self.me.closed.is_set() and not u.IsWindow(W.HWND(self.h))
 
     def asks(self):
         return wait(lambda: not self.there() or self.js(ASKED) is True, 8) and self.there()
@@ -340,7 +345,136 @@ def signout(t):
     t.ended = True  # Windows ends this program now; one() does it in its place
 
 
-PARTS = {f.__name__: f for f in (asked, alone, stuck, crashed, lost, moved, secrets, calls, signout)}
+def stand(t, what, **kw):
+    """The icon beside the clock, its menu and clicks are the window program's stand-ins: nothing comes up on the real taskbar."""
+    return t.me.shell.do("stand", what=what, **kw)
+
+
+def put_away(t):
+    """The X with a phone connected: the first time it says so, then only the icon is left, and the phone goes on."""
+    t.on()
+    pin, pids = t.c.state()["codes"]["pin"], t.c.pids()
+    tip = lambda: stand(t, "state")["tip"]
+    check("the icon says that a phone is connected", wait(lambda: tip() == f"{tw.NAME}: your iPhone is connected", 6), tip())
+    t.js("setTimeout(()=>document.getElementById('wclose').click(),50);1")
+    asks = "[...document.querySelectorAll('.dialog .btn')].map(b=>b.textContent).join()"
+    check("the first X says that it stays, with Quit instead", wait(lambda: "Quit instead" in (t.js(asks) or ""), 6) and t.there(), t.js(asks))
+    check("in the app's own name", f"{tw.NAME} stays open beside the clock" in t.js("document.querySelector('.dialog').innerText"))
+    t.js("document.querySelector('.dialog .primary').click()")
+    check("then the window goes, the server and the phone stay", wait(lambda: not t.there(), 6) and t.c.pids() == pids and t.phone.closed is None and t.c.status == "on")
+    time.sleep(0.7)
+    looks = len(t.looks)
+    menu = [x["text"] for x in stand(t, "menu") if x["type"] != "separator"]
+    check("the icon's menu", menu == [f"Open {tw.NAME}", f"{tw.NAME}: your iPhone is connected", "Show the QR code", "Turn off", "Disconnect all", "Start with Windows", f"Quit {tw.NAME}"], menu)
+    names = titles({*family(t.me.shell.pid), os.getpid()})
+    check("no code in the menu, the icon's text or a title", not any(pin in x for x in [*menu, tip(), *names]))
+    t.phone.sock.shutdown(2)
+    check("the phone is gone: the icon says so while the window is away", wait(lambda: "iPhone is connected" not in tip(), 12), tip())
+    second = Phone(t.port)
+    check("a phone comes while the window is away", second.sign_in(pin) == 200 and second.connect())
+    check("and the icon says so at once", wait(lambda: tip() == f"{tw.NAME}: your iPhone is connected", 6), tip())
+    time.sleep(tw.LOOK_EVERY + 1)
+    check("put away it doesn't look for other servers", len(t.looks) == looks)
+    stand(t, "pick", text="Disconnect all")
+    check("Disconnect all from the icon: out, with a new PIN", wait(lambda: second.closed == 4001 and (t.c.state()["codes"] or {}).get("pin", pin) != pin, 8))
+    t.pins.add((t.c.state()["codes"] or {}).get("pin", pin))
+    t.js("document.getElementById('gear').click()")
+    stand(t, "menu")
+    stand(t, "pick", text="Show the QR code")
+    check("Show the QR code: the window is back with it in sight, not Settings", wait(t.there, 6) and wait(lambda: t.js(
+        "(()=>{const r=document.getElementById('qr').getBoundingClientRect();return r.width>=120&&r.top>0&&r.top<innerHeight})()") is True, 5))
+    t.js("setTimeout(()=>document.getElementById('wclose').click(),50);1")
+    check("the next X asks nothing", wait(lambda: not t.there(), 6) and not t.js("!!document.querySelector('.dialog')"))
+    third = Phone(t.port)
+    now = t.c.state()["codes"]["pin"]
+    check("a phone again", third.sign_in(now) == 200 and third.connect() and wait(lambda: len(t.c.state()["phones"]) == 1, 6))
+    stand(t, "menu")
+    seen = []
+    stand(t, "pick", text=f"Quit {tw.NAME}")
+    ended = wait(lambda: seen.append(t.there()) or t.ended_for_good(), 15)
+    check("Quit ends it for good, without a question and without the window coming back", ended and not any(seen), len(seen))
+    check("the phone was let go, no server stays behind", wait(lambda: third.closed is not None, 5) and t.off_for_good(pids))
+
+
+def ended(t):
+    """The other ways to end it: a close message while it is put away still asks, and the answer ends it."""
+    t.on()
+    pids = t.c.pids()
+    t.taskbar()
+    check("Alt+F4 and the taskbar put it away as well", wait(lambda: not t.there(), 6) and t.c.status == "on")
+    t.close()
+    check("a close message with a phone connected brings the window back and asks", wait(t.there, 8) and t.asks())
+    check("Keep it on", t.keep())
+    t.taskbar()
+    wait(lambda: not t.there(), 6)
+    u.PostMessageW(W.HWND(t.h), tw.WM_BRING, 0, 0)
+    check("a second start brings it back", wait(t.there, 6))
+    t.close()
+    t.asks()
+    t.js("setTimeout(()=>document.getElementById('askyes').click(),50);1")
+    check("Turn off and close ends it, it isn't put away", wait(t.ended_for_good, 20) and t.off_for_good(pids))
+
+
+def switch(t):
+    'Start with Windows:'
+    key = t.me.check_run_key
+
+    def entries():
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key + r"\Run") as k:
+                return {n: v for n, v, _ in (winreg.EnumValue(k, i) for i in range(winreg.QueryInfoKey(k)[1]))}
+        except OSError:
+            return {}
+    try:
+        t.on(phone=False)
+        check("off, and nothing is written", entries() == {} and t.js("window.pywebview.api.win_parts()")["startup"] == {"on": False, "blocked": False})
+        t.js("document.getElementById('gear').click()")
+        at = "document.querySelector('.switch[aria-label=\"Start with Windows\"]')"
+        check("the switch is in Settings", wait(lambda: t.js(f"{at}?.getAttribute('aria-checked')") == "false", 6))
+        t.js(at + ".click()")
+        check("on: one entry with this app's name", wait(lambda: list(entries()) == [tw.NAME], 6), list(entries()))
+        line = entries().get(tw.NAME, "")
+        check("it starts the launcher quietly", tw.LAUNCHER in line and line.endswith(" " + tw.QUIET), line)
+        codes = t.c.state()["codes"]
+        check("no PIN, key or address in it", not any(s in line for s in (codes["pin"], codes["url"].split("//")[1], "#k=")))
+        t.js(at + ".click()")
+        check("off: it is gone", wait(lambda: entries() == {}, 6))
+        for percent in (150, 100):
+            t.js(f"window.pywebview.api.win_size({percent})")
+            check(f"text size {percent} %: the codes are there, nothing beside the window", wait(lambda: abs(stand(t, "state")["zoom"] - percent / 100) < .01, 6)
+                  and t.js("document.querySelector('main').scrollWidth<=document.querySelector('main').clientWidth") is True)
+        copied = []
+        t.c.put = lambda text, private: copied.append((text == codes["pin"], private))
+        t.js("document.getElementById('gear').click();const r=document.createRange();r.selectNodeContents(document.getElementById('pin'));const s=getSelection();s.removeAllRanges();s.addRange(r);1")
+        t.js("document.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true}));1")
+        check("the marked PIN is copied as something private", wait(lambda: copied == [(True, True)], 6), copied)
+        t.me.quit()
+        check("ends", wait(t.ended_for_good, 15))
+    finally:
+        for sub in (r"\Run", r"\Approved", ""):
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key + sub)
+            except OSError:
+                pass
+
+
+def quiet(t):
+    """Windows starts it at sign-in: only the icon, it turns itself on, and a phone can sign in with the PIN shown on a click."""
+    check("the icon is there, the window isn't", wait(lambda: t.me.more and stand(t, "state")["tray"], 20) and not t.there())
+    check("it turns on by itself", wait(lambda: t.c.status == "on", 60), t.c.state()["fail"])
+    t.pins.add(t.c.state()["codes"]["pin"])
+    check("still no window", not t.there())
+    check("the icon says that it is on", wait(lambda: stand(t, "state")["tip"].startswith(f"{tw.NAME} is on"), 6), stand(t, "state")["tip"])
+    check("nobody is let in without the PIN", Phone(t.port).sign_in("00000000") == 401)
+    stand(t, "click")
+    check("a click brings the window with the PIN", wait(t.there, 8) and wait(lambda: t.c.state()["codes"]["pin"] in t.body(), 8))
+    pids = t.c.pids()
+    t.me.quit()
+    check("Quit ends it all", wait(t.ended_for_good, 15) and t.off_for_good(pids))
+
+
+AS_EVER = (asked, alone, stuck, crashed, lost, moved, secrets, calls, signout)  # the X ends the app, as before 1.5.0
+PARTS = {f.__name__: f for f in (*AS_EVER, put_away, ended, switch, quiet)}
 LOG = {"crashed": ["window: {'ev': 'page-gone'"], "lost": ["the window is gone", "window: its program had not ended after 1 s and was stopped"],
        "secrets": ["made up for this check: (hidden)"]}  # what else the log may hold
 
@@ -354,8 +488,12 @@ def one(name: str, data: Path) -> None:
             (home / n).write_text(json.dumps(d), encoding="utf-8")
         (home / ".webview").mkdir()
         (home / ".webview" / "x").write_text("the old window's", encoding="utf-8")
+    elif name != "put_away":
+        (home / "settings.json").write_text(json.dumps({"stay_told": True} if name in ("ended", "quiet", "switch") else {"stay_by_clock": False}), encoding="utf-8")
     began = time.monotonic()
     me = tw.Window(home, hidden=True, command=command(port, str(data / "stand_in.py")), find=lambda mine: looks.append(1) or [])
+    me.check_run_key = rf"Software\TetherCheck-{os.getpid()}"  # never the real start entry
+    me.check_parts = {"quiet": name == "quiet"}
     hands = []
 
     def drive(me):

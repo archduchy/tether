@@ -392,6 +392,61 @@
     }
   }
 
+  // ------------------------------------------------------------ own shortcut buttons, kept on this phone
+  // Only keys from this list, each a name the PC already takes from the other buttons. No text and no programs.
+  const MODS = ['ctrl', 'alt', 'shift', 'win'], OWN_MAX = 12, NAME_MAX = 14;
+  const OWN = { esc: 'Esc', tab: 'Tab', enter: 'Enter', space: 'Space', backspace: 'Backspace', delete: 'Del', insert: 'Insert', home: 'Home', end: 'End', pgup: 'PgUp', pgdn: 'PgDn',
+    up: 'Up', down: 'Down', left: 'Left', right: 'Right', printscreen: 'Print Screen', menu: 'Menu key' };
+  for (const c of 'abcdefghijklmnopqrstuvwxyz0123456789') OWN[c] = c.toUpperCase();
+  for (let i = 1; i <= 12; i++) OWN['f' + i] = 'F' + i;
+  const said = keys => keys.split('+').map(k => MODS.includes(k) ? k[0].toUpperCase() + k.slice(1) : OWN[k]).join('+');
+  function goodKeys(v) {   // in the order of MODS, each once, then one key
+    const all = typeof v === 'string' ? v.split('+') : [], key = all.pop();
+    return Object.hasOwn(OWN, key || '') && all.join() === MODS.filter(m => all.includes(m)).join();
+  }
+  function loadOwn() {   // what is stored may be damaged: whatever isn't a button is left out
+    let v; try { v = JSON.parse(load('own')); } catch (e) {}
+    return (Array.isArray(v) ? v : []).filter(o => o && typeof o.name === 'string' && o.name.trim() && goodKeys(o.keys))
+      .map(o => ({ name: o.name.trim().slice(0, NAME_MAX), keys: o.keys })).slice(0, OWN_MAX);
+  }
+  let own = loadOwn(), ownMods = new Set(), ownAt = -1e9;
+  for (const k of ['', ...Object.keys(OWN)]) { const o = el('option', '', OWN[k] || 'Key…'); o.value = k; $('ownKey').appendChild(o); }
+  $('ownKey').value = '';
+  const ownKeys = () => $('ownKey').value ? [...MODS.filter(m => ownMods.has(m)), $('ownKey').value].join('+') : '';
+  // Windows takes these two only from a real keyboard
+  const DEAF = { 'ctrl+alt+delete': 'Windows takes Ctrl+Alt+Del only from a real keyboard.', 'win+l': 'Windows takes Win+L only from a real keyboard. Lock is in Settings.' };
+  function syncOwn() {
+    const keys = ownKeys(), full = own.length >= OWN_MAX, twice = own.some(o => o.keys === keys);
+    for (const b of $('ownNew').querySelectorAll('[data-own]')) { const on = ownMods.has(b.dataset.own); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
+    note($('ownNote'), full ? 'That is all 12. Remove one to add another.' : !keys ? 'Choose a key. Without a name the button shows its keys.' : DEAF[keys] || (twice ? 'You have a button for ' + said(keys) + ' already.' : 'Presses ' + said(keys) + '.'));
+    $('ownAdd').disabled = full || !keys || !!DEAF[keys] || twice;
+  }
+  function drawOwn() {
+    stopRepeat(); ownAt = now();
+    $('ownRow').textContent = $('ownList').textContent = ''; $('ownHave').hidden = !own.length;
+    own.forEach((o, i) => {
+      const b = el('button', 'cap', o.name); b.dataset.k = o.keys; b.setAttribute('aria-label', o.name + ', ' + said(o.keys)); b.onclick = () => pressKey(b);
+      $('ownRow').appendChild(b);
+      const li = el('li', 'mine'), t = el('div', 'up'), x = el('button', 'cap');
+      t.append(el('b', '', o.name), el('small', '', said(o.keys)));
+      x.setAttribute('aria-label', 'Remove ' + o.name); x.appendChild(icon('x'));
+      x.onclick = () => { if (now() - ownAt >= SWAP_MS) { own.splice(i, 1); saveOwn(); } };
+      li.append(t, x); $('ownList').appendChild(li);
+    });
+    syncOwn();
+  }
+  function saveOwn() { store('own', JSON.stringify(own)); drawOwn(); }
+  for (const b of $('ownNew').querySelectorAll('[data-own]')) b.onclick = () => { const m = b.dataset.own; ownMods.has(m) ? ownMods.delete(m) : ownMods.add(m); syncOwn(); };
+  $('ownKey').addEventListener('change', syncOwn);
+  $('ownBtn').onclick = () => toggleSheet('own');
+  $('ownAdd').onclick = () => {
+    const keys = ownKeys();
+    if ($('ownAdd').disabled || !goodKeys(keys)) return;
+    own.push({ name: $('ownName').value.trim().slice(0, NAME_MAX) || said(keys), keys });
+    ownMods.clear(); $('ownKey').value = $('ownName').value = '';
+    saveOwn(); $('ownName').blur(); toggleSheet('keys');   // the new button is there to be seen
+  };
+
   // ------------------------------------------------------------ Lock, Screens off, Sleep: the second tap counts
   const POWER = {
     lock: ['From the phone you cannot unlock it again.', 'The PC is locked'],
@@ -429,8 +484,8 @@
     for (const id of ['textGroup', 'fromTitle', 'clipBtn', 'fileGroup']) $(id).hidden = !pcOn;
     $('winBtn').hidden = $('powerGroup').hidden = !pcOn;
     $('fromBtn').hidden = $('stripPaste').hidden = !canRead();
-    if ((sheet === 'send' && $('sendBtn').hidden) || (sheet === 'windows' && !pcOn)) closeSheets();
-    drawKeys();
+    if ((sheet === 'send' && $('sendBtn').hidden) || (/^(windows|own)$/.test(sheet) && !pcOn)) closeSheets();
+    drawKeys(); $('ownGroup').hidden = !pcOn;
     if (look && (meta.mon === look.mon || now() - look.at > 5000)) { const l = look; look = null; if (meta.mon === l.mon) zoomTo(l.r); }
   };
   extras.front = () => {
@@ -455,6 +510,6 @@
     front = null; drawKeys(); stopUploads(byHand);
     if (byHand) { box.value = ''; syncBox(); }
   };
-  arm(''); syncBox();
+  arm(''); syncBox(); drawOwn();
   if (meta.t) extras.meta();   // the page may be connected already
 })();

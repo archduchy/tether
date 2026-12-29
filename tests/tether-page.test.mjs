@@ -61,7 +61,7 @@ test('Node: the colours are the kit\u2019s own', () => {
 
 // ---- Chrome
 const API = `window.calls=[];window.answer={};window.pywebview={api:{}};
-for(const n of ['state','turn_on','turn_off','disconnect','disconnect_all','copy','win_theme','win_motion','win_frame','win_fullscreen','win_min','win_zoom','win_close','win_drag','win_state'])
+for(const n of ['state','turn_on','turn_off','disconnect','disconnect_all','copy','win_theme','win_motion','win_frame','win_fullscreen','win_min','win_zoom','win_close','win_drag','win_state','quit','win_edit','win_size','win_stay','win_startup','win_parts'])
  window.pywebview.api[n]=(...a)=>{window.calls.push([n,...a]);const r=window.answer[n];return typeof r==='function'?r(...a):Promise.resolve(r===undefined?(n==='state'?null:n==='win_state'?{max:false,fullscreen:false,hidden:false}:{ok:true}):r)};
 window.errs=[];addEventListener('error',(e)=>errs.push(String(e.message)));addEventListener('unhandledrejection',(e)=>errs.push(String(e.reason)));
 addEventListener('securitypolicyviolation',(e)=>errs.push('CSP '+e.violatedDirective));`;
@@ -75,7 +75,7 @@ const ev = async (fn, ...a) => {
 };
 const show = (s) => ev((x) => window.tether.show(x), s);
 const text = (sel) => ev((q) => document.querySelector(q).innerText.replace(/\s+/g, ' ').trim(), sel);
-const calls = () => ev('window.calls.splice(0).filter(c=>!["state","win_state"].includes(c[0]))');
+const calls = () => ev('window.calls.splice(0).filter(c=>!["state","win_state","win_parts"].includes(c[0]))');
 const click = (sel) => ev((q) => document.querySelector(q).click(), sel);
 async function key(k, mod = 0) {
   const code = { Enter: 13, Escape: 27, Tab: 9, ' ': 32, F11: 122 }[k], extra = k === 'Enter' ? { text: '\r' } : k === ' ' ? { text: ' ' } : {};
@@ -135,7 +135,7 @@ const clean = async () => assert.deepEqual(await ev('window.errs'), []);
 
 test('off: name, one large button, one line; no codes', async () => {
   await open(OFF);
-  assert.equal(await text('h1'), 'Zebra is off'); assert.equal(await ev('document.title'), 'Zebra is off');
+  assert.equal(await text('h1'), 'Zebra is off'); assert.equal(await ev('document.title'), 'Zebra', 'the name alone: the kit puts it into its own words');
   assert.doesNotMatch(await text('.tbar'), /\d/); // no version
   assert.match(await text('#offcard'), /^Turn on Your phone can.t connect while this is off\.$/);
   assert.ok(await ev('document.querySelector("#on").offsetHeight>=64&&!document.querySelector("#onview").offsetHeight&&!document.querySelector("#foot").offsetHeight'));
@@ -353,7 +353,39 @@ test('closing asks here: Escape or a press beside it keeps it on, yes turns off 
   await key('Enter'); await sleep(50); assert.deepEqual(await calls(), [['turn_off']]); assert.equal(await text('#askyes'), 'Turning off…');
   await key('Escape'); await sleep(30); assert.ok(await ev('!!document.querySelector("#ask")'));
   await show({ ...OFF, status: 'stopping' }); await sleep(30); assert.deepEqual(await calls(), []);
-  await show(OFF); await sleep(50); assert.deepEqual(await calls(), [['win_close']]); await clean();
+  await show(OFF); await sleep(50); assert.deepEqual(await calls(), [['quit']], 'for good: win_close might only put the window away'); await clean();
+});
+test('Settings with the icon beside the clock: stay, start with Windows and text size are there, small windows included', async () => {
+  for (const [w, h] of [[340, 420], [227, 280]]) {
+    await open(ON, { w, h }); await ev('void(window.answer.win_parts={stay:true,startup:{on:false,blocked:false},size:100})'); await ev('void dispatchEvent(new Event("pywebviewready"))'); await click('#gear'); await sleep(80); await click('#gear'); await sleep(30); await click('#gear'); await sleep(80);
+    const sw = (n) => `document.querySelector('.switch[aria-label="${n}"]')`;
+    assert.deepEqual(await ev(`[${sw('Stay beside the clock when closed')},${sw('Start with Windows')}].map(n=>n&&n.getAttribute('aria-checked'))`), ['true', 'false'], 'off until it is switched on');
+    await calls(); await ev(sw('Start with Windows') + '.click()'); await sleep(40); assert.deepEqual(await calls(), [['win_startup', true]]);
+    await ev(sw('Stay beside the clock when closed') + '.click()'); await sleep(40); assert.deepEqual(await calls(), [['win_stay', false]]);
+    assert.deepEqual(await ev('[...document.querySelectorAll("main *")].filter(n=>n.getClientRects().length&&n.getBoundingClientRect().right>innerWidth+.5).map(n=>n.className+" "+n.innerText)'), [], `${w}`); await shot(`settings-parts-${w}`);
+  }
+  await clean();
+});
+test('Show the QR code from the icon: Settings goes, the code is in sight', async () => {
+  await open({ ...ON, phones: [IPHONE] }, { w: 340, h: 420 }); await ev('document.querySelector("#scroller").scrollTop=400'); await click('#gear'); await sleep(30);
+  await ev('window.tether.codes()'); await sleep(60);
+  assert.ok(await ev('(()=>{const r=document.querySelector("#qr").getBoundingClientRect();return r.width>=150&&r.top>=42&&r.bottom<=innerHeight})()')); assert.ok(await ev('!document.querySelector("#gear").classList.contains("on")')); await clean();
+});
+test('the PIN is never copied as plain text: any copy that touches it goes through Python, other text is left alone', async () => {
+  await open(ON); await ev('window.took=[];document.addEventListener("copy",(e)=>took.push(e.defaultPrevented))');
+  const mark = (a, b = a) => ev(`(()=>{const r=document.createRange();r.setStartBefore(document.querySelector('${a}'));r.setEndAfter(document.querySelector('${b}'));const s=getSelection();s.removeAllRanges();s.addRange(r);document.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true}))})()`);
+  await mark('#pin'); await mark('#pin .g'); await mark('#pin', '#url'); await sleep(60);
+  assert.deepEqual(await ev('took.splice(0)'), [true, true, true]); assert.ok((await calls()).every((c) => c[0] === 'copy' && c[1] === 'pin'));
+  await mark('#url'); await sleep(60); assert.deepEqual(await ev('took'), [false]); assert.deepEqual(await calls(), []); await clean();
+});
+test('large text (150 %): the window as small as it gets still shows a code that decodes, and nothing runs off', async () => {
+  for (const [w, h, dpr] of [[227, 280, 1.5], [267, 507, 1.5], [272, 336, 1.25], [227, 280, 1.875]]) {
+    await open({ ...ON, phones: [IPHONE] }, { w, h, dpr }); const where = `${w}x${h}@${dpr}`; await shot('large-' + w);
+    const bad = await ev(`[...document.querySelectorAll('main *,footer *,.chrome *')].filter(n=>{if(!n.getClientRects().length||n.closest('.sr')||n.closest('svg'))return false;const r=n.getBoundingClientRect();return r.left<-.5||r.right>innerWidth+.5||(getComputedStyle(n).display!=='inline'&&n.scrollWidth>n.clientWidth+1&&n.clientWidth>0)}).map(n=>n.tagName+'.'+n.id+n.className+' '+n.innerText.slice(0,60)+n.scrollWidth+'/'+n.clientWidth)`);
+    assert.deepEqual(bad, [], where); await ev('document.querySelector("#qr").scrollIntoView({block:"center"})'); await sleep(40);
+    const seen = decode(await shot()); assert.ok(seen.filter((x) => x === LINK).length >= 8, where + ' ' + seen.filter((x) => x === LINK).length);
+  }
+  await clean();
 });
 test('the question fits at 340 x 420 and 400 wide', async () => {
   for (const [w, h] of [[340, 420], [400, 760]]) {

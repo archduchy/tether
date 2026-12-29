@@ -10,7 +10,7 @@ it there, never in one app.
 Window needs from the app: self.data, self.hidden, self.title, self.app_id, self.log(text), self._read(name) (only a missing
 file is empty: OSError when it can't be read just now), self._write(name, dict) and self.allowed(name, args). It may define in_order(name, args) -> bool (calls that save),
 signing_out(), on_close() -> bool and window_event(m), and hands over guard=fn(url, page) -> bool when it has to check who
-answers on its port.
+answers on its port. parts = {...} switches on what not every app wants (suiteparts.py; kit/shell/README.md, "Parts").
 The app calls look_load() when it starts and show_window(api, html=... or url=...), which returns when the window is gone."""
 from __future__ import annotations
 
@@ -174,6 +174,8 @@ class Window:
     hwnd = 0
     shell: shellwin.Shell | None = None
     lost = ""  # why the window program ended by itself
+    parts: dict = {}  # what the app asks for beyond the window itself; nothing: suiteparts.py is not even loaded
+    more = None  # suiteparts.Parts while a window with parts is open
 
     # ---- the look: theme and reduced motion ----------------------------------------------------------------------------
     def look_load(self) -> None:
@@ -237,20 +239,32 @@ class Window:
         names = [n for n in dir(api) if not n.startswith("_") and callable(getattr(api, n))]
         if set(local_api) - set(names):
             raise ValueError(f"local_api: {sorted(set(local_api) - set(names))} not in the api")
+        extra = None
+        if self.parts:
+            from . import suiteparts
+            extra = self.more = suiteparts.Parts(self, icon, relaunch)
+            names += extra.names
+            more["parts"] = extra.config()
 
         def call(name, args):
+            if extra and name in extra.names:
+                if not extra.allowed(name, args):
+                    self.refused = getattr(self, "refused", 0) + 1
+                    raise PermissionError(name)
+                return getattr(extra, name)(*args)
             if name not in names or not self.allowed(name, args):
                 self.refused = getattr(self, "refused", 0) + 1
                 raise PermissionError(name)
             return getattr(api, name)(*args)
         saved, self.lost = self.place(), ""
+        self.max_after = bool(self.hidden and saved and saved["max"])
         sh = self.shell = shellwin.Shell(log=self.log, on_call=call, on_closing=self._closing, on_event=self._event, guard=guard,
-                                         in_order=lambda name, args: name in ("win_theme", "win_motion") or self.in_order(name, args))
+                                         in_order=lambda name, args: name in ("win_theme", "win_motion") or (name in extra.saves if extra and name in extra.names else self.in_order(name, args)))
         self._end_lock, self._end_done = threading.Lock(), False
         sh.open({"title": self.title, "app_id": self.app_id, "origin": origin, "html": html, "url": url, "width": size[0],
                  "height": size[1], "min": list(min_size), "back": BACK[self.theme], "api": names, "local": list(local_api), "hidden": self.hidden,
                  "icon": str(icon) if icon else "", "relaunch": relaunch, "messages": [WM_BRING],
-                 "place": {"rect": _visible(saved["rect"]), "max": saved["max"]} if saved else None, **more},
+                 "place": {"rect": _visible(saved["rect"]), "max": "app" if self.max_after else saved["max"]} if saved else None, **more},
                 profile or self.data / "window", self.app_id)
         ctypes.WinDLL("kernel32").SetProcessShutdownParameters(FIRST_OUT, 0)
         out = _SignOut(self._session_end, self.log)
@@ -290,6 +304,9 @@ class Window:
             _u.SetPropW(self.hwnd, "Overarch.App", os.getpid())  # Overarch counts it as this program's window
             self.tint()
             threading.Thread(target=self._make_stage, name="make-stage", daemon=True).start()
+        elif ev == "shown" and self.max_after:
+            self.max_after = False  # a check's window that starts maximized: only now, switched off as it is, so it never gets the focus
+            threading.Thread(target=_u.ShowWindow, args=(self.hwnd, 3), name="max-after", daemon=True).start()
         elif ev == "message" and m.get("msg") == WM_BRING:
             self.forward()
         elif ev == "minimize":
@@ -301,6 +318,8 @@ class Window:
             threading.Thread(target=self._session_end, name="session-end", daemon=True).start()
         elif ev in ("page-gone", "load-failed", "stuck", "bad-line"):
             self.log(f"window: {m}")
+        if self.more:
+            self.more.event(m)
         self.window_event(m)
 
     def window_event(self, m: dict) -> None:
@@ -310,9 +329,17 @@ class Window:
         """False keeps the window open. May wait and may ask the page."""
         return True
 
+    def quit(self) -> None:
+        """Ends the app for good, also when its X only puts the window away. on_close is asked as always."""
+        self.shell.post("close")
+
     def _closing(self) -> bool:
+        if self.more and self.more.stays():
+            return False
         try:
             if self.on_close() is False:
+                if self.more:
+                    self.more.show_why()
                 return False
         except Exception:
             self.log(traceback.format_exc())
@@ -328,6 +355,8 @@ class Window:
 
     def close_anyway(self) -> bool:
         'on_close went wrong, so something may be unsaved:'
+        if self.more:
+            self.more.show_why()
         return self.shell.do("ask", 86400, options={
             "type": "warning", "title": self.title, "message": f"{self.title} could not finish saving.",
             "detail": "If you close it now, your last changes may be lost.", "buttons": ["Keep open", "Close anyway"],
@@ -364,7 +393,7 @@ class Window:
 
     def forward(self) -> None:
         self.brought += 1
-        if not self.hidden:
+        if not self.hidden or self.more:
             self.shell.post("forward")
 
     def _make_stage(self) -> None:
@@ -395,6 +424,8 @@ class Window:
         return None
 
     def save_place(self) -> None:
+        if self.more and not self.shell.shown.is_set():
+            return  # started beside the clock and never shown: the place from last time stays
         wp = self.full.place if self.full.on else (_placement(self.hwnd) if _u.IsWindow(self.hwnd) else None)
         if wp:  # closed in full screen: the place from before it
             r = wp.normal
@@ -499,7 +530,8 @@ class Window:
         if fs.hidden and fs.moved == seq:
             rc = W.RECT()
             _u.GetClientRect(self.hwnd, ctypes.byref(rc))
-            if abs(w - rc.right) <= 2 and abs(h - rc.bottom) <= 2 and full == fs.on:
+            off = self.more.slack() if self.more else 2
+            if abs(w - rc.right) <= off and abs(h - rc.bottom) <= off and full == fs.on:
                 staged = bool(fs.stage and fs.stage.ready(seq))
                 if not staged:
                     self.fs_reveal(seq, "frame")
@@ -541,7 +573,7 @@ class WinApi:
         return self._win._switch("fs-out" if self._win.full.on else "fs-in")
 
     def win_close(self):
-        return {"ok": self._win.shell.post("close")}
+        return {"ok": self._win.shell.post("close", **({"hand": True} if self._win.more else {}))}
 
     def win_drag(self, edge):
         w = self._win

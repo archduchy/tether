@@ -20,9 +20,10 @@ from ctypes import wintypes as W
 from pathlib import Path
 
 from . import clip, suitewin
-from .about import APP_ID, ICON, LAUNCHER, NAME, ROOT
+from .about import APP_ID, ICON, ICON_PHONE, LAUNCHER, NAME, ROOT
 from .control import ID, Control
 from .shellwin import ShellError
+from .suiteparts import QUIET
 
 PAGE = Path(__file__).resolve().parent / "page"
 LOG_CAP = 200_000
@@ -30,6 +31,8 @@ WM_BRING = suitewin.WM_BRING
 MIN_SIZE = (340, 420)  # smaller than the kit's: this window stands beside other work
 LOOK_EVERY = 5  # seconds between two looks for other PhoneRemote servers
 FREE_SECONDS = 45  # a second start waits this long for the first one to end: longer than the kit may take to end the window's program (30 + 10)
+WAIT_SECONDS = 120  # so long the icon says that it waits for the Wi-Fi, and so long a start with Windows tries again
+AGAIN_SECONDS = 15  # between two of those tries
 IN_ORDER = ("turn_on", "turn_off", "copy")  # one after another, as clicked: the last one decides
 
 _u = ctypes.WinDLL("user32", use_last_error=True)
@@ -50,7 +53,9 @@ _k.CloseHandle.argtypes = [W.HANDLE]
 
 class Window(suitewin.Window):
     """One window. data: its own folder (window place, look, logs, the page's profile). hidden: for the self-test, not to
-    be seen, never active, no taskbar button; put and more: see Control."""
+    be seen, never active, no taskbar button; put and more: see Control. The X puts it away beside the clock and the server
+    stays on; quit(), a close message from another program and signing out end both."""
+    parts = {"tray": True, "startup": True, "text": True, "size": True}
 
     def __init__(self, data: Path = ROOT / "data", hidden=False, put=None, **more):
         self.data, self.hidden = Path(data), hidden
@@ -71,6 +76,7 @@ class Window(suitewin.Window):
         self.may_close = False
         self.closed = threading.Event()
         self.ready = threading.Event()
+        self.icon_due = threading.Event()  # what the icon beside the clock shows may be out of date
 
     @property
     def going(self) -> bool:
@@ -137,7 +143,7 @@ class Window(suitewin.Window):
         known = self.win_allowed(name, args)
         if known is not None:
             return known
-        if name in ("state", "turn_on", "turn_off", "disconnect_all"):
+        if name in ("state", "turn_on", "turn_off", "disconnect_all", "quit"):
             return not args
         if len(args) != 1 or type(args[0]) is not str:
             return False
@@ -157,6 +163,7 @@ class Window(suitewin.Window):
     # ---- the state, to the page --------------------------------------------------------------------------------------
     def push(self) -> None:
         """From any thread, waits for nothing. The newest state is taken under the lock, so the last one sent is the newest."""
+        self.icon_due.set()
         with self.push_lock:
             if self.shell is None or not self.ready.is_set() or self.closed.is_set():
                 return
@@ -168,12 +175,60 @@ class Window(suitewin.Window):
 
     def look_out(self) -> None:
         while not self.closed.wait(LOOK_EVERY):
-            if self.control.status in ("off", "on") and not _u.IsIconic(self.hwnd):
+            if self.control.status in ("off", "on") and not _u.IsIconic(self.hwnd) and not (self.more and self.more.away):
                 self.control.look()
+
+    # ---- the icon beside the clock (the kit's; its menu also has Open, Start with Windows and Quit) --------------------
+    def watch_icon(self) -> None:
+        """A thread of its own, as the kit's put() waits for the window program. No code is ever in what it shows."""
+        last = since = None
+        while not self.closed.is_set():
+            self.icon_due.wait(LOOK_EVERY)  # also without news: the wait for the Wi-Fi has an end
+            self.icon_due.clear()
+            if not (self.more and self.more.tray and self.ready.is_set()):
+                continue
+            s = self.control.state()
+            since = (since or time.monotonic()) if no_wifi(s) else None
+            now = icon_text(s, bool(since) and time.monotonic() - since >= WAIT_SECONDS), ICON_PHONE if s["phones"] else ICON
+            if now != last:
+                try:
+                    if self.more.put(tip=now[0], icon=ROOT / now[1]):
+                        last = now
+                except ShellError:
+                    pass  # the window is going; if not, the next look tries again
+
+    def tray_menu(self) -> list:
+        s = self.control.state()
+        rows = [{"id": "state", "text": icon_text(s), "off": True}, {"id": "qr", "text": "Show the QR code"},
+                {"id": "on", "text": "Turn on"} if s["status"] in ("off", "stopping") else {"id": "off", "text": "Turn off"}]
+        return [*rows, {"id": "all", "text": "Disconnect all"}] if s["phones"] or s["away"] else rows
+
+    def tray_click(self, item: str) -> None:
+        if item in ("on", "qr"):
+            self.control.turn_on()
+        if item == "qr":
+            self.forward()
+            self.shell.post("js", code="window.tether&&window.tether.codes();0")
+        elif item == "off":
+            self.control.turn_off()
+        elif item == "all":
+            self.control.disconnect_all()
+
+    def started_quietly(self) -> None:
+        """Windows has started it at sign-in: only the icon is there, and it turns itself on. The server follows the PC's
+        network by itself, so it need not wait for the Wi-Fi; what else isn't ready yet (a screen) gets another try."""
+        end = time.monotonic() + WAIT_SECONDS
+        while self.control.turn_on():
+            while self.control.status == "starting" and not self.closed.wait(0.2):
+                pass
+            if self.control.status != "off" or not self.control.fail or time.monotonic() > end or self.closed.wait(AGAIN_SECONDS):
+                return
+            if self.control.status != "off" or not self.control.fail:
+                return
 
     # ---- closing -----------------------------------------------------------------------------------------------------
     def on_close(self) -> bool:
-        'The window is asked to close, by anyone.'
+        "The window is asked to end, by anyone (an X that only puts it away doesn't come here)."
         if self.control.status != "off" and not self.may_close:
             names = [p["name"] for p in self.control.state()["phones"]]
             if names:
@@ -186,6 +241,11 @@ class Window(suitewin.Window):
         self.control.shut = True  # a click on "Turn on" can't start one any more
         self.closed.set()
         return True
+
+    def quit(self) -> None:
+        'Details left out.'
+        self.control.close()
+        super().quit()
 
     def in_sight(self) -> None:
         """Not minimized and above the other windows, also where Windows keeps the focus with the program in use."""
@@ -234,6 +294,8 @@ class Window(suitewin.Window):
             if m:
                 _k.CloseHandle(m)
             h = find_window(self.app_id)
+            if h and QUIET in sys.argv:  # Windows starts it, and it is there already: nothing comes to the front
+                return False
             if h:
                 pid = W.DWORD()
                 _u.GetWindowThreadProcessId(h, ctypes.byref(pid))
@@ -251,15 +313,11 @@ class Window(suitewin.Window):
     def run(self, then=None) -> int:
         if not self.first():
             return 0
-        if self.hidden:
-            relaunch = ""
-        else:
-            relaunch = self._relaunch()
-        for f in (self.control.look, self.look_out):
-            threading.Thread(target=f, name="look", daemon=True).start()
+        for f in (self.control.look, self.look_out, self.watch_icon):
+            threading.Thread(target=f, name=f.__name__, daemon=True).start()
         try:
             self.show_window(Api(self), html=self.page(), origin="app://tether", size=(400, first_height()), min_size=MIN_SIZE,
-                             profile=self.data / ".window", icon=self.icon, relaunch=relaunch, then=then)
+                             profile=self.data / ".window", icon=self.icon, relaunch=self._relaunch(), then=then)
         finally:
             self.closed.set()
             self.control.close()  # whatever closed the window
@@ -276,7 +334,7 @@ class Window(suitewin.Window):
         ev = m.get("ev")
         if ev == "loaded":
             self.ready.set()
-            self.push()
+            self.push()  # the icon too
         elif ev == "blocked":
             if len(self.blocked) < 50:
                 self.blocked.append(m["url"][:80])
@@ -298,7 +356,7 @@ class Window(suitewin.Window):
         self.shell.post("html", html=self.page())
 
     def _relaunch(self) -> str:
-        """So a pinned window keeps its own name and icon and starts Tether.pyw, not the window program."""
+        """So a pinned window, and Windows at sign-in, start Tether.pyw and not the window program."""
         exe = Path(sys.executable).with_name("pythonw.exe")
         return subprocess.list2cmdline([str(exe if exe.is_file() else sys.executable), str(ROOT / LAUNCHER)])
 
@@ -331,6 +389,9 @@ class Api(suitewin.WinApi):
     def copy(self, what):
         return self._do(self._win.control.copy, what)
 
+    def quit(self):
+        return self._do(lambda: self._win.quit() or True)
+
 
 def first_height() -> int:
     """High enough for the codes, a warning and a phone, but no higher than the main screen has room for."""
@@ -361,6 +422,30 @@ def build_page(look: str, state: dict | None, extra: str = "") -> str:
     parts = {**suitewin.page_parts(), "/*CSS*/": read("tether.css"), "/*DATA*/null": data,
              "/*EXTRA*/": extra, "/*JS*/": read("tether.js"), "THEME": look}
     return re.sub("|".join(re.escape(k) for k in parts), lambda m: parts[m.group()], read("index.html"))
+
+
+def no_wifi(s: dict) -> bool:
+    """On, but the PC has no network yet, or only its cable."""
+    return s["status"] == "on" and not s["phones"] and bool(s["net"]) and s["net"]["why"] in ("none", "no_wifi")
+
+
+def icon_text(s: dict, late=False) -> str:
+    """What the icon beside the clock says about this state. late: the wait for the Wi-Fi is over. Never a code or address."""
+    names = [p["name"] for p in s["phones"]]
+    if s["status"] == "off":
+        return f"{NAME} is off" + (" because of a problem. Click to see it." if s["fail"] else "")
+    if s["status"] != "on":
+        return f"{NAME} is " + ("starting" if s["status"] == "starting" else "turning off")
+    if names:
+        return f"{NAME}: " + (f"{len(names)} phones are connected" if len(names) > 1 else
+                              "a browser is connected" if names[0] == "Browser" else f"your {names[0]} is connected")
+    if no_wifi(s):
+        if not late:
+            return f"{NAME} is on and waits for this PC's Wi-Fi"
+        return f"{NAME} is on, but this PC " + ("has no network" if s["net"]["why"] == "none" else "isn't on Wi-Fi") + ". It keeps looking."
+    if s["net"] and not s["net"]["ok"]:
+        return f"{NAME} is on, but your phone may not reach this PC. Click to see why."
+    return f"{NAME} is on, no phone connected"
 
 
 def ask_text(names: list[str]) -> str:

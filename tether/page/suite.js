@@ -192,7 +192,7 @@ window.Suite = (() => {
     function step(d) { let k = on; for (let n = 0; n < rows.length; n++) { k = Math.max(0, Math.min(rows.length - 1, k + Math.sign(d))); if (!off(rows[k]) && (Math.abs(d) === 1 || Math.abs(k - on) >= Math.abs(d) || !k || k === rows.length - 1)) break; } mark(k); }
     function take(row) { if (row.i.disabled) return; close(row.i.value); if (row.i.run) row.i.run(); }
     function key(e) {
-      if (e.isComposing || (e.ctrlKey || e.metaKey || e.altKey) && e.key !== 'ArrowUp') return;
+      if (e.isComposing || (e.ctrlKey || e.metaKey || e.altKey) && e.key !== 'ArrowUp') { if (o.stay && !/^(Control|Meta|Alt)$/.test(e.key)) close(); return; }
       if (e.key === 'Tab') { close(); return; }
       if (find && (e.key.length === 1 || /^(Backspace|Delete|ArrowLeft|ArrowRight|Home|End|Shift)$/.test(e.key))) { e.stopImmediatePropagation(); return; } // the field's own keys
       e.preventDefault(); e.stopImmediatePropagation(); root.classList.remove('bym');
@@ -220,7 +220,7 @@ window.Suite = (() => {
       for (const n of m.querySelectorAll('.head,hr')) n.hidden = !!words.length;
       if (rows[on]) rows[on].r.classList.remove('act'); on = -1; hl.hidden = true; m.scrollTop = 0; mark(rows.findIndex((x) => !off(x)), true);
     });
-    (find || m).focus({ preventScroll: true });
+    if (o.stay) m.addEventListener('mousedown', (e) => e.preventDefault()); else (find || m).focus({ preventScroll: true }); // stay: the text keeps the focus
     const first = rows.findIndex((x) => x.i.on); if (first >= 0) mark(first, true); else if (!root.classList.contains('bym')) mark(rows.findIndex((x) => !off(x)), true);
     outline(m, A);
     return new Promise((r) => { done = r; });
@@ -302,6 +302,7 @@ window.Suite = (() => {
   const look = () => card('Look', [
     row('Theme', seg([['dark', 'Dark'], ['light', 'Light']], theme(), setTheme, 'Theme'), 'Dark is the default.'),
     row('Reduce motion', toggle(root.classList.contains('oa-reduced'), setMotion, 'Reduce motion'), 'A new view comes in with a short fade; menus, panels and dialogs open at once. Nothing moves or changes shape.'),
+    ...(P && P.size ? [sizeRow()] : []),
   ]);
   let cfg = {}, sheet = null, hiddenViews = [], scrolled = 0, gear = null;
   function settings(on = !sheet) {
@@ -314,7 +315,7 @@ window.Suite = (() => {
         scrolled = box.scrollTop; hiddenViews = [...box.children].filter((n) => !n.hidden); for (const n of hiddenViews) n.hidden = true;
         sheet = el('div', 'shell'); const t = el('div', 'titlerow'), g = el('div', 'setgrid'); t.append(el('h1', '', 'Settings'));
         if (!$('.chrome .tabs')) { const c = el('div', 'ctrls'); c.append(btn('Close', '', () => settings(false))); t.append(c); } // no tab to go back with
-        g.append(look(), ...(cfg.cards || []).map((f) => f())); sheet.append(t, g); box.append(sheet); box.scrollTop = 0;
+        g.append(look(), ...partCards(), ...(cfg.cards || []).map((f) => f())); sheet.append(t, g); box.append(sheet); box.scrollTop = 0;
         for (const n of document.querySelectorAll('.tabs')) pick(n, $('button.on', n));
       } else { sheet.remove(); sheet = null; for (const n of hiddenViews) n.hidden = false; box.scrollTop = scrolled; for (const n of document.querySelectorAll('.tabs')) pick(n, litTab.get(n) || null); }
     }, box);
@@ -348,7 +349,7 @@ window.Suite = (() => {
     fi.children[0].setAttribute('class', 'ex'); fi.children[1].setAttribute('class', 'co'); full.append(fi); full.onclick = fullscreen;
     const lights = el('div', 'lights');
     for (const [c, t, d] of NS) { const b = el('button', c); b.type = 'button'; b.tabIndex = -1; b.id = { m: 'wmin', z: 'wzoom', c: 'wclose' }[c]; name(b, t); const s = icon([d], 8); s.removeAttribute('class'); if (c === 'z') s.firstChild.setAttribute('class', 'f'); b.append(s); lights.append(b); }
-    lights.children[0].onclick = () => call('win_min'); lights.children[1].onclick = (e) => (e.altKey ? fullscreen() : zoom()); lights.children[2].onclick = async () => { try { if (cfg.beforeClose) await Promise.race([cfg.beforeClose(), wait(3000)]); } catch (e) {} call('win_close'); };
+    lights.children[0].onclick = () => call('win_min'); lights.children[1].onclick = (e) => (e.altKey ? fullscreen() : zoom()); lights.children[2].onclick = async () => { try { if (cfg.beforeClose) await Promise.race([cfg.beforeClose(), wait(3000)]); } catch (e) {} if (leaveAt) await Promise.race([keepNow(), wait(1000)]); call('win_close'); };
     tb.append(full, lights);
     let down = null; const free = (e) => !e.target.closest('button,a,input,select,textarea,label,.tabs,.seg,.pill,.lights');
     top.addEventListener('mousedown', (e) => { if (e.button === 0 && free(e)) down = [e.screenX, e.screenY]; });
@@ -376,14 +377,171 @@ window.Suite = (() => {
     });
   }, { passive: true });
 
-  // o: {cards: [function giving a card], onSettings(on), beforeClose() awaited for 3 s at most before the red button closes}. Called once, by the app's script, before it draws.
+  // ---- parts an app asks for, each off unless it does (kit/shell/README.md, "Parts"). What needs the Python side is there
+  // when its message is (win_edit, win_size ...); the rest comes with init().
+  const has = (n) => !!(api() && api()[n]);
+  let P = null; // what Python keeps of them: {size, words, stay, startup: {on, blocked}, hotkey: {key, usual, free}}
+  const TEXT = /^(text|search|url|tel|email|number|password)$/;
+  const fieldOf = (n) => { // the text field a node is or lies in
+    const f = n && n.closest && n.closest('input,textarea'); if (f) return f.tagName === 'TEXTAREA' || TEXT.test(f.type) ? f : null;
+    if (!n || !n.isContentEditable) return null; while (n.parentElement && n.parentElement.isContentEditable) n = n.parentElement; return n;
+  };
+  const typing = (e) => !!(fieldOf(e.target) || (e.target.closest && e.target.closest('select')));
+  const taken = () => !!(open || stack.length); // a menu or a dialog has the keys
+
+  // right-click in text. An app's own menu wins: it calls preventDefault() or has opened Suite.menu.
+  const secret = (f) => f.type === 'password' || /one-time-code|password/.test(f.autocomplete || '') || f.dataset.secret !== undefined;
+  function marked(f) { // keeps what is selected over the menu; returns what puts it back
+    if (f && f.value !== undefined) { let a = null, b = null; try { a = f.selectionStart; b = f.selectionEnd; } catch (e) {} return { some: a === null || a !== b, back: () => { f.focus({ preventScroll: true }); if (a !== null) f.setSelectionRange(a, b); } }; }
+    const s = getSelection(), rs = []; for (let i = 0; i < s.rangeCount; i++) rs.push(s.getRangeAt(i).cloneRange());
+    return { some: !s.isCollapsed, back: () => { if (f) f.focus({ preventScroll: true }); s.removeAllRanges(); for (const x of rs) s.addRange(x); } };
+  }
+  function wordAt(f) { // the word at the caret, and what puts another one in its place (undo takes it back)
+    let text, at, choose_; const s = getSelection();
+    if (f.value !== undefined) { text = f.value; try { at = f.selectionStart; } catch (e) {} choose_ = (a, b) => { f.focus({ preventScroll: true }); f.setSelectionRange(a, b); }; }
+    else { const n = s.anchorNode; if (!n || n.nodeType !== 3) return null; text = n.data; at = s.anchorOffset; choose_ = (a, b) => { f.focus({ preventScroll: true }); s.setBaseAndExtent(n, a, n, b); }; }
+    if (at == null) return null; const own = /[\p{L}\p{M}'\u2019]/u; let a = at, b = at;
+    while (a > 0 && own.test(text[a - 1])) a--; while (b < text.length && own.test(text[b])) b++;
+    while (a < b && /['\u2019]/.test(text[a])) a++; while (b > a && /['\u2019]/.test(text[b - 1])) b--;
+    return b > a && b - a <= 60 ? { word: text.slice(a, b), put: (w) => { choose_(a, b); document.execCommand('insertText', false, w); } } : null;
+  }
+  let openBefore = null;
+  addEventListener('contextmenu', () => { openBefore = open; }, true);
+  addEventListener('contextmenu', async (e) => {
+    if (!has('win_edit') || e.defaultPrevented || (open && open !== openBefore)) return;
+    const f = fieldOf(e.target); if (f && f.disabled) return;
+    const m = marked(f), run = (what) => () => { m.back(); call('win_edit', what); }, at = { x: e.clientX, y: e.clientY };
+    if (!f) {
+      const s = getSelection(); if (s.isCollapsed || !String(s).trim()) return;
+      const on = [...s.getRangeAt(0).getClientRects()].some((r) => at.x >= r.left - 1 && at.x <= r.right + 1 && at.y >= r.top - 1 && at.y <= r.bottom + 1); if (!on) return;
+      e.preventDefault(); menu(at, [{ text: 'Copy', run: run('copy') }], { label: 'Text' }); return;
+    }
+    e.preventDefault(); const own = [];
+    if (P && P.words && has('win_spell') && f.spellcheck && !secret(f) && !f.readOnly) {
+      const w = wordAt(f), r = w && await call('win_spell', w.word); if (open && open !== openBefore) return;
+      const tell = (what) => async () => { m.back(); await call('win_word', w.word, what); };
+      if (r && r.wrong) own.push(...(r.near.length ? r.near.map((x) => ({ text: x, run: () => w.put(x) })) : [{ text: 'No idea what was meant', disabled: true }]), '-', { text: 'Add to my words', run: tell('add') }, { text: 'Ignore until I close this', run: tell('ignore') }, '-');
+      else if (r && r.mine) own.push({ text: 'Remove from my words', run: tell('remove') }, '-');
+    }
+    const paste = { text: 'Paste', run: run('paste') }, copy = { text: 'Copy', disabled: !m.some, run: run('copy') }, all = { text: 'Select all', disabled: f.value !== undefined ? !f.value : !f.textContent, run: run('selectAll') };
+    menu(at, secret(f) ? [paste] : f.readOnly ? [copy, all] : [...own, { text: 'Cut', disabled: !m.some, run: run('cut') }, copy, paste, all], { label: 'Text', stay: !!(P && P.words && f.spellcheck) });
+  });
+
+  // the sheet with all keys. o.keys: [['Anywhere', [['Ctrl K', 'Jump to a screen'], ...]], ...]
+  const shown = (k) => k.replace('Super', 'Win').replace(/\+/g, ' ');
+  function keyList() {
+    const own = [];
+    if (P && P.hotkey && P.hotkey.key) own.push([shown(P.hotkey.key), 'Show or hide this window from anywhere']);
+    if (cfg.search) own.push([cfg.slash === false ? 'Ctrl F' : '/', 'Search']);
+    if (cfg.back) own.push(['Alt \u2190', 'Back']);
+    if (cfg.settingsKey) own.push(['Ctrl ,', 'Settings']);
+    if (P && P.size) own.push(['Ctrl +', 'Larger'], ['Ctrl \u2212', 'Smaller'], ['Ctrl 0', 'Normal size']);
+    own.push(['F11', 'Full screen'], ['Esc', 'Close or leave']); if (cfg.keys) own.push(['?', 'This list']);
+    return [...(cfg.keys || []), ['Window', own]];
+  }
+  let sheetOfKeys = null;
+  function keys() {
+    if (sheetOfKeys) return sheetOfKeys.close();
+    const groups = keyList().map(([head, list]) => { const g = el('section'); g.append(el('h4', '', head)); for (const [k, text] of list) { const r = el('div', 'keyrow'), c = el('span'); c.append(...k.split(' ').map((x) => el('kbd', '', x))); r.append(el('span', '', text), c); g.append(r); } return g; });
+    const box = el('div', 'keys'); box.append(...groups);
+    sheetOfKeys = dialog({ title: 'Keys', wide: true, quick: true, body: box }); sheetOfKeys.done.then(() => { sheetOfKeys = null; });
+  }
+
+  // back, Settings, search
+  const goBack = () => { if (sheet) settings(false); else cfg.back(); };
+  function search() {
+    if (sheet) settings(false);
+    const n = typeof cfg.search === 'function' ? cfg.search() : $(cfg.search); if (!(n instanceof Element) || !n.getClientRects().length) return;
+    n.focus(); if (n.select) n.select();
+  }
+  addEventListener('mouseup', (e) => { if (e.button !== 3 || !cfg.back || e.defaultPrevented) return; e.preventDefault(); if (!taken()) goBack(); });
+  addEventListener('keydown', (e) => { // after the app's own keys
+    if (e.defaultPrevented || e.isComposing) return;
+    const ctrl = e.ctrlKey && !e.altKey && !e.metaKey, bare = !e.ctrlKey && !e.altKey && !e.metaKey;
+    const does = (run) => { e.preventDefault(); if (!taken()) run(); };
+    if (cfg.back && e.key === 'ArrowLeft' && e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && !typing(e)) { if (!e.repeat) does(goBack); }
+    else if (cfg.settingsKey && ctrl && !e.shiftKey && e.key === ',') does(() => settings(true));
+    else if (cfg.search && ctrl && !e.shiftKey && e.key.toLowerCase() === 'f') does(search);
+    else if (cfg.search && cfg.slash !== false && bare && e.key === '/' && !typing(e)) { if (!taken()) does(search); }
+    else if (cfg.keys && bare && e.key === '?' && !typing(e) && !e.repeat) { if (sheetOfKeys) { e.preventDefault(); keys(); } else if (!taken()) does(keys); }
+    else if (P && P.size && ctrl && ['+', '=', '-', '_', '0'].includes(e.key)) { e.preventDefault(); size(e.key === '0' ? 100 : P.size + (/[-_]/.test(e.key) ? -10 : 10)); }
+  });
+
+  // text size
+  let sizeToast = null, sizeText = null;
+  function size(p) {
+    p = Math.max(80, Math.min(150, p)); const same = p === P.size; P.size = p; if (sizeText) sizeText.textContent = p + ' %';
+    if (sizeToast) sizeToast.el.remove(); said = ''; sizeToast = toast(`Text size ${p} %`, { ms: 1600 }); if (!same) call('win_size', p);
+  }
+  const sizeRow = () => {
+    sizeText = el('span', 'mute', P.size + ' %'); const b = (t, d, l) => { const x = btn(t, 'small', () => size(d ? P.size + d : 100)); x.title = l; x.setAttribute('aria-label', l); return x; };
+    return row('Text size', [b('\u2212', -10, 'Smaller'), sizeText, b('+', 10, 'Larger'), b('Normal', 0, 'Normal size')], 'Also with Ctrl and +, \u2212 or 0.');
+  };
+
+  let left = null, leaving = {}, leaveAt = 0;
+  function keepNow() { clearTimeout(leaveAt); leaveAt = 0; const now = Object.entries(leaving); leaving = {}; return Promise.all(now.map(([k, v]) => call('win_keep', k, v))); }
+  function keep(k, v) { if (!has('win_keep')) return; leaving[k] = typeof v === 'number' ? Math.round(v) : v; if (!leaveAt) leaveAt = setTimeout(keepNow, 300); }
+  async function kept(k, known) { // known: a list, a Set or a function; what is not there any more counts as nothing
+    if (!left) left = (has('win_kept') && await call('win_kept')) || {};
+    const v = left[k]; return v === undefined || (known && !(typeof known === 'function' ? known(v) : known.has ? known.has(v) : known.includes(v))) ? undefined : v;
+  }
+
+  // a file dragged out of the window: the page names ids, the app's Python side knows the files
+  function dragOut(node, ids) {
+    if (!has('win_dragout')) return;
+    node.draggable = true;
+    node.addEventListener('dragstart', async (e) => {
+      e.preventDefault(); const r = await callLong('win_dragout', [].concat(typeof ids === 'function' ? ids() : ids).map(String));
+      if (r && r.why === 'gone') toast('That file is no longer there.', { kind: 'warn' });
+    });
+  }
+
+  // beside the clock: asked by Python the first time the X only puts the window away
+  let staying = null;
+  function stays() {
+    if (staying) return staying;
+    const what = document.title || 'This app', q = el('p', 'ask', `${what} stays open beside the clock, at the bottom right. Click its icon to bring it back; right-click it and choose Quit to end it. You can change this in Settings.`), line = el('div', 'btns'), d = dialog({ title: 'Still running', quick: true, body: [q, line] });
+    const ok = btn('OK', 'primary', () => d.close('stay')); line.append(btn('Quit instead', '', () => d.close('quit')), ok); ok.focus({ preventScroll: true });
+    return staying = d.done.then(async (v) => { for (let i = 0; i < 40 && d.veil.isConnected; i++) await wait(20); staying = null; return v === 'quit' ? 'quit' : 'stay'; }); // gone before the window is put away, or it would still be fading when the window comes back
+  }
+  async function newKey() { // the next keys pressed; Python says whether they will do
+    const q = el('p', 'ask', 'Press the keys you want: two of Win, Ctrl, Alt and Shift with a letter, a number or an F key.'), d = dialog({ title: 'Keys for this window', quick: true, body: q });
+    const on = async (e) => {
+      if (e.key === 'Escape' || e.key === 'Tab') return; e.preventDefault(); e.stopImmediatePropagation(); if (e.repeat) return;
+      const c = /^(?:Key([A-Z])|Digit(\d)|(F\d+)|(Space))$/.exec(e.code); if (!c) return;
+      const k = [e.metaKey && 'Super', e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', c[1] || c[2] || c[3] || c[4]].filter(Boolean).join('+'), r = await call('win_hotkey', k);
+      if (r && r.ok) d.close(k); else q.textContent = r ? `${shown(k)} belongs to another program. Press other keys.` : `${shown(k)} won\u2019t do: it takes two of Win, Ctrl, Alt and Shift, and Ctrl with Alt only together with Win. Press other keys.`;
+    };
+    addEventListener('keydown', on, true); const k = await d.done; removeEventListener('keydown', on, true); return k;
+  }
+  function partCards() {
+    if (!P) return [];
+    const make = () => {
+      const rows = [], flip = (n, f) => async (on) => { const r = await call(n, on); if (f) f(r, on); };
+      if (P.stay !== undefined) rows.push(row('Stay beside the clock when closed', toggle(P.stay, flip('win_stay', (r, on) => { P.stay = on; }), 'Stay beside the clock when closed'), 'The X only puts the window away. Off: the X ends the app.'));
+      if (P.startup) rows.push(row('Start with Windows', toggle(P.startup.on, flip('win_startup', (r) => { if (r) { P.startup = r; again(); } }), 'Start with Windows'), P.startup.blocked ? 'Windows has this switched off: Task Manager, Startup apps.' : 'Starts quietly: only the icon beside the clock.'));
+      if (P.hotkey) {
+        const b = btn(shown(P.hotkey.key || P.hotkey.usual), 'small', async () => { const k = await newKey(); if (k) { P.hotkey = { ...P.hotkey, key: k, free: true }; again(); } }); b.title = 'Change the keys';
+        rows.push(row('Show and hide from anywhere', [b, toggle(!!P.hotkey.key, async (on) => { const k = on ? P.hotkey.usual : '', r = await call('win_hotkey', k); if (r && r.ok) P.hotkey = { ...P.hotkey, key: k, free: true }; else toast('Another program uses these keys.', { kind: 'warn' }); again(); }, 'Show and hide from anywhere')], P.hotkey.key && !P.hotkey.free ? 'Another program uses these keys. Choose others.' : 'Works in every program, except while one fills the screen.'));
+      }
+      if (P.words !== undefined) rows.push(row('Mark misspelled words', toggle(P.words, flip('win_spelling', (r, on) => { P.words = on; }), 'Mark misspelled words'), 'With a word list on this PC. Right-click a marked word for help.'));
+      return rows.length ? card('This app', rows) : el('i');
+    };
+    let c = make(); const again = () => { const n = make(); c.replaceWith(n); c = n; }, was = JSON.stringify(P);
+    call('win_parts').then((p) => { if (p && JSON.stringify(p) !== was) { P = p; again(); } }); // the icon's menu may have changed it
+    return c.tagName === 'I' ? [] : [c];
+  }
+
+  // o: {cards: [function giving a card], onSettings(on), beforeClose() awaited for 3 s at most before the red button closes; parts: keys [[group, [[keys, text]]]], back(),
+  // settingsKey: true, search: selector or function, slash: false}. Called once, by the app's script, before it draws.
   function init(o = {}) {
     cfg = o; chrome();
     for (const s of document.querySelectorAll('svg[data-ic]')) { s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); draw(s, s.dataset.ic); }
     gear = el('button', 'iconbtn'); gear.type = 'button'; gear.id = 'gear'; name(gear, 'Settings'); gear.setAttribute('aria-pressed', 'false'); gear.append(icon('gear')); gear.onclick = () => settings(); $('.tright').append(gear);
     for (const t of document.querySelectorAll('.tabs')) { new ResizeObserver(() => fit(t)).observe(t); t.addEventListener('click', (e) => { if (e.target.closest('button')) settings(false); }, true); }
-    ready(frame);
+    ready(frame); ready(() => { if (has('win_parts')) { if (has('win_words')) root.spellcheck = false; call('win_parts').then((p) => { P = p; }); } });
   }
   return { init, call, callLong, ready, el, btn, icon, arrow, when, menu, dialog, confirm, toast, page, list, show, outline, pick, fit, seg, toggle, row, card, settings, fullscreen, still,
+    keys, keyList, keep, kept, dragOut, stays, summoned: () => { if (cfg.search && !taken()) search(); },
     busy: () => !!(open || stack.length || sheet) }; // the app's own keys rest meanwhile
 })();

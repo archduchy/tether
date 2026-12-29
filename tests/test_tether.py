@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 import unittest.mock
@@ -26,7 +27,8 @@ from tether import window as tw  # noqa: E402
 from tether.selftest import spare_port, wait  # noqa: E402
 
 HIDDEN = 0x08000000
-KIT = Path("D:/claude/claude app/kit")  # the suite's shared kit, whose copies the window uses
+KIT = Path(os.environ.get("OVERARCH_KIT", "D:/claude/claude app/kit"))  # the suite's shared kit, whose copies the window uses
+LOGO_KIT = Path("D:/claude/claude app/kit")
 
 # A server that speaks the pipe of docs/window-design.md, with /login and /ws just good enough for the scripted phone.
 # Its first argument may name a way to misbehave.
@@ -424,7 +426,7 @@ class Bridge(unittest.TestCase):
         allowed = object.__new__(tw.Window).allowed
         ok = lambda _me, name, args: allowed(name, args)
         for name in ("state", "turn_on", "turn_off", "disconnect_all", "win_state", "win_min", "win_zoom", "win_fullscreen",
-                     "win_close"):
+                     "win_close", "quit"):
             self.assertTrue(ok(None, name, []))
             self.assertFalse(ok(None, name, ["x"]))
         for name, good, bad in (("disconnect", ["a1", "x-_9"], ["", "a b", "a" * 65, "a\n", 5, None]),
@@ -449,7 +451,7 @@ class Bridge(unittest.TestCase):
 
     def test_every_action_exists(self):
         api = {n for n in dir(tw.Api) if not n.startswith("_")}
-        self.assertEqual(api, {"state", "turn_on", "turn_off", "disconnect", "disconnect_all", "copy",
+        self.assertEqual(api, {"state", "turn_on", "turn_off", "disconnect", "disconnect_all", "copy", "quit",
                                "win_state", "win_frame", "win_theme", "win_motion", "win_min", "win_zoom", "win_fullscreen",
                                "win_close", "win_drag"})
 
@@ -486,9 +488,9 @@ class Kit(unittest.TestCase):
                            stdin=subprocess.DEVNULL, creationflags=HIDDEN)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    @unittest.skipUnless((KIT / "logo.py").is_file(), "the kit isn't on this PC")
+    @unittest.skipUnless((LOGO_KIT / "logo.py").is_file(), "the kit isn't on this PC")
     def test_bar_logo_is_the_family_one(self):
-        r = subprocess.run([sys.executable, "-B", str(KIT / "logo.py"), str(KIT.parent / "logo" / "family" / "tether" / "svg"), "tether"],
+        r = subprocess.run([sys.executable, "-B", str(LOGO_KIT / "logo.py"), str(LOGO_KIT.parent / "logo" / "family" / "tether" / "svg"), "tether"],
                            capture_output=True, text=True, stdin=subprocess.DEVNULL, creationflags=HIDDEN)
         self.assertIn('class="wlogo"', r.stdout)
         self.assertIn(f'<span class="wtitle">{r.stdout.strip()}</span>', (tw.PAGE / "index.html").read_text(encoding="utf-8"))
@@ -612,6 +614,190 @@ class Closing(Temp):
         self.assertEqual(len(Shell.sent), 1)
 
 
+class Beside(Temp):
+    """The icon beside the clock, Quit and the start with Windows. No window and no icon exist here."""
+
+    def setUp(self):
+        super().setUp()
+        self.me = me = tw.Window(self.dir, hidden=True, find=lambda mine: [])
+        self.did = did = []
+        self.put = put = []
+
+        class More:
+            tray, away = True, True
+
+            def put(self, tip=None, icon=None):
+                put.append((tip, Path(icon).relative_to(about.ROOT).as_posix()))
+                return True
+
+        class Shell:
+            def post(self, do, **kw):
+                did.append((do, kw.get("code", "")))
+        me.more, me.shell = More(), Shell()
+        me.forward = lambda: did.append("forward")
+        self.phone = {"id": "a1", "name": "iPhone", "ip": "192.168.1.31", "since": 1, "watching": True}
+
+    def tearDown(self):
+        self.me.closed.set()
+        self.me.icon_due.set()
+        super().tearDown()
+
+    def state(self, status="on", **more):
+        c = self.me.control
+        c.status = status
+        c.codes = {"pin": "48210735", "url": "https://192.168.1.24:8765/#k=TESTkey"} if status == "on" else None
+        c.net = {"ok": True, "why": "", "name": "Home"} if status == "on" else None
+        c.phones, c.away, c.fail = more.get("phones", []), more.get("away", 0), more.get("fail")
+        if "net" in more:
+            c.net = more["net"]
+        return self.me.control.state()
+
+    def test_what_it_says(self):
+        none, cable = ({"ok": False, "why": w, "name": None} for w in ("none", "no_wifi"))
+        pad, web = {**self.phone, "id": "b"}, {**self.phone, "name": "Browser"}
+        for s, late, say in ((self.state("off"), False, "Tether is off"), (self.state("starting"), False, "Tether is starting"),
+                             (self.state("stopping"), False, "Tether is turning off"),
+                             (self.state("off", fail={"why": "ports", "text": ""}), False, "Tether is off because of a problem. Click to see it."),
+                             (self.state(), True, "Tether is on, no phone connected"),
+                             (self.state(phones=[self.phone]), True, "Tether: your iPhone is connected"),
+                             (self.state(phones=[self.phone, pad]), False, "Tether: 2 phones are connected"),
+                             (self.state(phones=[web]), False, "Tether: a browser is connected"),
+                             (self.state(net=none), False, "Tether is on and waits for this PC's Wi-Fi"),
+                             (self.state(net=none), True, "Tether is on, but this PC has no network. It keeps looking."),
+                             (self.state(net=cable), True, "Tether is on, but this PC isn't on Wi-Fi. It keeps looking."),
+                             (self.state(net=cable, phones=[self.phone]), True, "Tether: your iPhone is connected"),
+                             (self.state(net={"ok": False, "why": "not_home", "name": "x"}), False,
+                              "Tether is on, but your phone may not reach this PC. Click to see why.")):
+            self.assertEqual(tw.icon_text(s, late), say)
+            self.assertLess(len(say), 120, "Windows cuts it")
+
+    def test_a_connected_phone_shows_while_put_away(self):
+        self.state()
+        self.me.ready.set()
+        real, tw.LOOK_EVERY = tw.LOOK_EVERY, 60
+        try:
+            threading.Thread(target=self.me.watch_icon, daemon=True).start()
+            self.me.push()
+            self.assertTrue(wait(lambda: self.put == [("Tether is on, no phone connected", about.ICON)], 5), self.put)
+            self.state(phones=[self.phone])
+            self.me.push()
+            self.assertTrue(wait(lambda: len(self.put) == 2, 5))
+            self.assertEqual(self.put[-1], ("Tether: your iPhone is connected", about.ICON_PHONE))
+            self.me.push()
+            self.state()
+            self.me.push()
+            self.assertTrue(wait(lambda: self.put[-1][1] == about.ICON, 5))
+            self.assertEqual(len(self.put), 3, "only what changed goes out")
+        finally:
+            tw.LOOK_EVERY = real
+        self.assertNotEqual((about.ROOT / about.ICON).read_bytes(), (about.ROOT / about.ICON_PHONE).read_bytes())
+
+    def test_no_code_in_the_icon_or_its_menu(self):
+        s = self.state(phones=[self.phone], away=1)
+        text = tw.icon_text(s) + json.dumps(self.me.tray_menu())
+        for secret in ("4821", "0735", "TESTkey", "192.168"):
+            self.assertNotIn(secret, text)
+
+    def test_menu(self):
+        ids = lambda: [r["id"] for r in self.me.tray_menu()]
+        self.state("off")
+        self.assertEqual(ids(), ["state", "qr", "on"])
+        self.assertTrue(self.me.tray_menu()[0]["off"], "only to read")
+        self.state()
+        self.assertEqual(ids(), ["state", "qr", "off"])
+        self.state(away=1)
+        self.assertEqual(ids(), ["state", "qr", "off", "all"])
+
+    def test_clicks(self):
+        c = self.me.control
+        for name in ("turn_on", "turn_off", "disconnect_all"):
+            setattr(c, name, lambda name=name: self.did.append(name))
+        for item, want in (("on", ["turn_on"]), ("off", ["turn_off"]), ("all", ["disconnect_all"]), ("state", []), ("x", []),
+                           ("qr", ["turn_on", "forward", ("js", "window.tether&&window.tether.codes();0")])):
+            self.did.clear()
+            self.me.tray_click(item)
+            self.assertEqual(self.did, want, item)
+
+    def test_quit_asks_nothing_and_leaves_no_server(self):
+        self.state(phones=[self.phone])
+        order = []
+        self.me._ask_page = self.me.question = lambda *_: self.fail("Quit doesn't ask")
+
+        def close(*_):
+            order.append("server")
+            self.me.control.status = "off"
+        self.me.control.close = close
+        self.me.shell.post = lambda do, **kw: order.append(do)
+        self.me.quit()
+        self.assertEqual(order[0], "server")
+        self.assertIs(self.me.on_close(), True)
+
+    def test_a_quiet_start_turns_on_and_tries_again_only_after_a_problem(self):
+        c, tries = self.me.control, []
+
+        def turn_on(fails):
+            def f():
+                tries.append(1)
+                bad = len(tries) <= fails
+                self.state("off" if bad else "on", fail={"why": "no_screen", "text": ""} if bad else None)
+                return True
+            return f
+        real, tw.AGAIN_SECONDS = tw.AGAIN_SECONDS, 0.01
+        try:
+            for fails, want in ((0, 1), (2, 3)):
+                tries.clear()
+                c.turn_on = turn_on(fails)
+                self.me.started_quietly()
+                self.assertEqual((len(tries), c.status), (want, "on"))
+            wait_was, tw.WAIT_SECONDS = tw.WAIT_SECONDS, 0.2
+            try:
+                tries.clear()
+                c.turn_on = turn_on(10**6)
+                t0 = time.monotonic()
+                self.me.started_quietly()
+                self.assertTrue(1 < len(tries) and time.monotonic() - t0 < 5, "it gives up, and the icon says so")
+            finally:
+                tw.WAIT_SECONDS = wait_was
+        finally:
+            tw.AGAIN_SECONDS = real
+
+    def test_the_owner_is_quicker(self):
+        """Turned off by hand between two tries: it stays off."""
+        c, tries = self.me.control, []
+
+        def turn_on():
+            tries.append(1)
+            self.state("off", fail={"why": "ports", "text": ""})
+            threading.Timer(0.05, lambda: self.state("off")).start()
+            return True
+        c.turn_on = turn_on
+        real, tw.AGAIN_SECONDS = tw.AGAIN_SECONDS, 0.4
+        try:
+            self.me.started_quietly()
+        finally:
+            tw.AGAIN_SECONDS = real
+        self.assertEqual(len(tries), 1)
+
+    def test_put_away_it_doesnt_look_around(self):
+        looks = []
+        self.me.control.look = lambda: looks.append(1)
+        self.me.hwnd = 0
+        real, tw.LOOK_EVERY = tw.LOOK_EVERY, 0.02
+        try:
+            threading.Thread(target=self.me.look_out, daemon=True).start()
+            time.sleep(0.3)
+            self.assertEqual(looks, [])
+            self.me.more.away = False
+            self.assertTrue(wait(lambda: looks, 5))
+        finally:
+            tw.LOOK_EVERY = real
+
+    def test_the_start_entry_names_the_launcher_and_nothing_secret(self):
+        s = self.me._relaunch()
+        self.assertIn(about.LAUNCHER, s)
+        self.assertNotRegex(s, r"(?i)pin|key|\d{6}")
+
+
 class First(Temp):
     """A second start while the first one ends."""
 
@@ -646,6 +832,20 @@ class First(Temp):
         self.end = 1044.0
         self.assertTrue(self.two.first())
         self.assertEqual(self.boxes, [])
+
+    def test_a_start_by_windows_leaves_the_open_one_alone(self):
+        h, posted = 4242, []
+        self.two.app_id = self.one.app_id
+        real, argv = tw.find_window, sys.argv
+        tw.find_window = lambda *_: h
+        u = tw._u
+        tw._u = type("U", (), {"__getattr__": lambda _s, n: lambda *a: posted.append(n) or 1})()
+        sys.argv = [about.LAUNCHER, tw.QUIET]
+        try:
+            self.assertFalse(self.two.first())
+        finally:
+            tw.find_window, sys.argv, tw._u = real, argv, u
+        self.assertEqual((posted, self.boxes), ([], []))
 
     def test_waits_longer_than_the_window_may_take_to_end(self):
         from tether import shellwin
@@ -796,6 +996,10 @@ class GoLive(Temp):
                                   "tether/__pycache__/a.pyc": "c", "static/__pycache__/b.pyc": "c", "HANDOFF.md": "h"})
         self.before = self.files()
         self.shortcuts = []
+        app = self.dir / "shell" / "resources" / "app"
+        app.mkdir(parents=True)
+        (app / "parts.cjs").write_text("x")
+        self.g.runtime = lambda: self.dir / "shell" / "Suite.exe"
 
     def write(self, folder, files):
         for rel, text in files.items():
@@ -889,6 +1093,13 @@ class GoLive(Temp):
             code, out = self.run_it(*way)
             self.assertEqual((code, self.files(), self.shortcuts), (1, self.before, []))
             self.assertIn("window program is missing", out)
+
+    def test_needs_a_window_program_that_knows_the_icon(self):
+        (self.dir / "shell/resources/app/parts.cjs").unlink()
+        for way in ([], ["--check"]):
+            code, out = self.run_it(*way)
+            self.assertEqual((code, self.files(), self.shortcuts), (1, self.before, []))
+            self.assertIn("older than this version needs", out)
 
     def test_from_the_version_before(self):
         """What 1.2.0 left behind: its files go in and come back, its data stays."""

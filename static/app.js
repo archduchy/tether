@@ -428,7 +428,7 @@ function onMeta(m) {
   meta = m;
   // Another screen or resolution: the old zoom means nothing there. The PC may still be sending the old part of the
   // screen, so the next view goes out whatever it is (sentView = null).
-  if (sized) { zoom = 1; panX = panY = 0; sentView = null; typeAt = null; }
+  if (sized) { zoom = 1; panX = panY = 0; sentView = null; typeAt = null; showFit(); }
   if (wantMon !== null && wantMon >= m.count) wantMon = m.mon;   // that screen is gone
   else if (!metaSeen && wantMon !== null && wantMon !== m.mon) raw({ t: 'monitor', i: wantMon });   // the PC didn't read the address
   metaSeen = true;
@@ -983,8 +983,9 @@ function redraw() {
   drawPending = true;
   requestAnimationFrame(() => { drawPending = false; draw(); });
 }
+function showFit() { const on = zoom > 1.01; root.classList.toggle('zoomed', on); M.show($('fitView'), on, 'mid'); }
 function refresh() {   // after the zoom or the pan changed
-  viewAt = null;
+  viewAt = null; showFit();
   lastTap = null;      // a tap before the picture moved is no first half of a double-click after it
   clampPan(); redraw(); viewChanged();
 }
@@ -1791,7 +1792,7 @@ function updateBar() {
   setIcon($('fsBtn'), full ? 'unfull' : 'full');
   setLabel($('fsBtn'), full ? 'Exit full screen' : 'Full screen');
 }
-const SHEETS = { keys: 'keysBtn', windows: 'keysBtn', send: 'sendBtn', more: 'moreBtn', help: 'moreBtn', install: 'moreBtn' };   // sheet -> the dock button lit while it's open
+const SHEETS = { keys: 'keysBtn', windows: 'keysBtn', own: 'keysBtn', send: 'sendBtn', more: 'moreBtn', help: 'moreBtn', install: 'moreBtn' };   // sheet -> the dock button lit while it's open
 let sheet = '';   // the open one, '' for none. Ask this, not .hidden: a sheet that was closed may still be on its way out
 const lenses = still => document.querySelectorAll('.seg').forEach(s => M.lens(s, still));
 function markOpen() {
@@ -1900,7 +1901,7 @@ $('logoutBtn').onclick = async () => {
     if (!$('view').hidden) showLogin('Signed out.');
   } catch (e) { notify('Cannot reach the PC', 'error'); }
 };
-$('fitBtn').onclick = () => { zoom = 1; panX = panY = 0; refresh(); closeSheets(); };
+$('fitBtn').onclick = $('fitView').onclick = () => { zoom = 1; panX = panY = 0; refresh(); closeSheets(); };
 $('fsBtn').onclick = () => {
   const d = document, el = d.documentElement;
   if (!canFullscreen) return toggleSheet('install');   // iPhone: only a home-screen app can go full screen
@@ -1935,8 +1936,8 @@ function pressKey(b) {
 document.querySelectorAll('[data-k]').forEach(b => b.onclick = () => pressKey(b));
 document.querySelectorAll('[data-mod]').forEach(b => b.onclick = () => tapMod(b.dataset.mod));
 // Keep the bars' and sheets' buttons from stealing focus from the hidden textarea, so the phone keyboard stays up.
-document.querySelectorAll('.sheet, #dock, #strip, #showBar').forEach(p => p.addEventListener('mousedown', e => {
-  if (!e.target.closest('#typeBtn, #doneBtn, .guide, .pc-text, .shot, input, textarea')) e.preventDefault();
+document.querySelectorAll('.sheet, #dock, #strip, #showBar, #fitView').forEach(p => p.addEventListener('mousedown', e => {
+  if (!e.target.closest('#typeBtn, #doneBtn, .guide, .pc-text, .shot, input, select, textarea')) e.preventDefault();
 }));
 
 boot();

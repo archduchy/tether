@@ -236,7 +236,7 @@ def main(argv=None) -> int:
             js("document.getElementById('wfull').click()")
             check("and back", wait(lambda: not me.full.on and not me.full.hidden, 8))
             n = me.refused
-            names = {k for k in dir(Api) if not k.startswith("_")}
+            names = {k for k in dir(Api) if not k.startswith("_")} | set(me.more.names)
             check("the page reaches the named calls and nothing else", js("Object.keys(window.pywebview.api).sort().join()") == ",".join(sorted(names))
                   and js("typeof window.chrome?.webview+typeof window.require+typeof window.process") == "undefined" * 3)
             js("""window.no=0;for (const [f,...a] of [['turn_on',1],['turn_on','a);alert(1'],['disconnect','a b'],['disconnect'],['copy','qr'],['copy',null],
@@ -269,6 +269,8 @@ def main(argv=None) -> int:
             check("a scripted phone signs in and connects", a.sign_in(codes["pin"]) == 200 and a.connect())
             check("the window knows it", wait(lambda: [p["name"] for p in phone()] == ["iPhone"], 8), len(phone()))
             check("and shows it", wait(lambda: "iPhone" in body(), 5))
+            js("window.pywebview.api.win_stay(false)")  # the X ends it: how it is put away is in tests/window_check.py
+            wait(lambda: not me.more.stay, 5)
             js("document.getElementById('wclose').click()")
             check("closing asks first", wait(lambda: js(ASKED) is True, 8) and on())
             press("Keep it on")

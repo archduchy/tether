@@ -1,5 +1,5 @@
 // Real fingers (touch events of a headless Chrome) on the phone page at iPhone sizes, against the stand-in PC: what
-// version 1.4.0 added. Nothing is clicked or typed on this PC, and the clipboard is a stand-in too.
+// versions 1.4.0 and 1.5.0 added. Nothing is clicked or typed on this PC, and the clipboard is a stand-in too.
 //   sh tools/lock-run.sh touch [iPhone|small|large|sideways]
 // It gives the lock back after 8 minutes whatever happens.
 import assert from 'node:assert/strict';
@@ -16,7 +16,7 @@ try {
     const touch = (type, points) => p.s('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
     const tapAt = async (x, y, ms = 40) => { await touch('touchStart', [[x, y]]); await sleep(ms); await touch('touchEnd', []); };
     const boxOf = q => p.eval(`(()=>{const r=document.querySelector(${JSON.stringify(q)}).getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2,w:r.width,h:r.height,l:r.left,r:r.right}})()`);
-    const tap = async q => { await p.eval(`document.querySelector(${JSON.stringify(q)}).scrollIntoView({block:'nearest'});0`); const b = await boxOf(q); await tapAt(b.x, b.y); await sleep(60); };
+    const tap = async q => { await p.eval(`document.querySelector(${JSON.stringify(q)}).scrollIntoView({block:'center'});0`); const b = await boxOf(q); await tapAt(b.x, b.y); await sleep(60); };
     const slide = async (from, to, steps = 12, step = 16) => {
       await touch('touchStart', from);
       for (let i = 1; i <= steps; i++) { await sleep(step); await touch('touchMove', from.map(([x, y], f) => [x + (to[f][0] - x) * i / steps, y + (to[f][1] - y) * i / steps])); }
@@ -105,8 +105,28 @@ try {
       assert.deepEqual(state.asked.filter(a => a.name === 'clipboard/set').map(a => JSON.parse(a.body)), [0, 1].map(() => ({ text: 'made-up text', paste: true, enter: false })));
       assert.equal(await p.eval('typing'), true, 'the keyboard stays'); await p.eval(`document.getElementById('doneBtn').click();0`);
     });
+    await check('Fit: only there while zoomed in, one tap shows the whole screen and clicks nothing', async () => {
+      const there = () => p.eval(`(()=>{const n=document.getElementById('fitView'),r=n.getBoundingClientRect();return !n.hidden&&n.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))})()`);
+      assert.equal(await there(), false);
+      await slide([[pic.x - 20, pic.y], [pic.x + 20, pic.y]], [[pic.x - 90, pic.y], [pic.x + 90, pic.y]], 14); await sleep(700);
+      assert.ok(await p.eval('zoom') > 1.3, 'not zoomed in'); assert.equal(await there(), true);
+      const b = await boxOf('#fitView'); assert.ok(b.w >= 44 && b.h >= 44 && b.l >= 0, JSON.stringify(b));
+      await sent(); await tapAt(b.x, b.y); await sleep(700);
+      assert.equal(await p.eval('zoom'), 1); assert.equal(await there(), false);
+      assert.deepEqual(words(await sent()).filter(x => /click|down|scroll/.test(x)), []);
+    });
+    await check('an own shortcut: made, sent once with a tap, removed', async () => {
+      await keys(true); await tap('#ownBtn'); await sleep(650); await tap('#own [data-own="ctrl"]'); await tap('#own [data-own="shift"]');
+      await p.eval(`(()=>{const k=document.getElementById('ownKey');k.value='s';k.dispatchEvent(new Event('change'))})();0`);
+      await sleep(500); assert.deepEqual(await p.eval(CHECK), [], 'the sheet'); await tap('#ownAdd'); await sleep(900);
+      assert.equal(await p.eval('sheet'), 'keys'); await sent(); await tap('#ownRow button'); await sleep(200);
+      const l = (await sent()).filter(m => m.t === 'combo' || m.t === 'key'); assert.equal(l.length, 1, JSON.stringify(l)); assert.match(JSON.stringify(l[0]), /ctrl.*shift.*s/);
+      assert.equal(await p.eval(`document.querySelectorAll('#ownRow button').length`), 1); await sleep(400); assert.deepEqual(await p.eval(CHECK), [], 'Keys');
+      await tap('#ownBtn'); await sleep(900); await tap('#ownList button'); await sleep(200);
+      assert.equal(await p.eval(`document.querySelectorAll('#ownRow button').length`), 0); await p.eval('closeSheets();0');
+    });
     await check('nothing cut off, small or blocked on the sheets that changed', async () => {
-      for (const id of ['keys', 'send', 'help']) { await p.eval(`showSheet(${JSON.stringify(id)});0`); await sleep(650); assert.deepEqual(await p.eval(CHECK), [], id); }
+      for (const id of ['keys', 'own', 'send', 'help']) { await p.eval(`showSheet(${JSON.stringify(id)});0`); await sleep(650); assert.deepEqual(await p.eval(CHECK), [], id); }
       await p.eval('closeSheets();0');
     });
     await p.close();

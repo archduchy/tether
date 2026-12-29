@@ -350,5 +350,51 @@ test('previous and next track', async () => {
 test('extras.js comes last in the page and is handed out; text of the PC never becomes HTML', () => {
   assert.match(read('index.html'), /app\.js"><\/script>\s*<script src="extras\.js"><\/script>/);
   assert.match(fs.readFileSync(path.join(STATIC, '..', 'server.py'), 'utf8'), /PUBLIC_FILES = \{[^}]*"extras\.js"/);
-  assert.doesNotMatch(read('extras.js'), /innerHTML|insertAdjacentHTML|outerHTML|localStorage|store\(/);
+  assert.doesNotMatch(read('extras.js'), /innerHTML|insertAdjacentHTML|outerHTML|localStorage/);
+  assert.deepEqual(read('extras.js').match(/store\([^,]*/g), ["store('own'"], 'only the own shortcut buttons are kept on the phone');
+});
+
+// ------------------------------------------------------------ own shortcut buttons
+const ownRow = app => app.$('#ownRow').querySelectorAll('button').map(b => [b.textContent, b.dataset.k]);
+async function make(app, mods, key, name = '') {
+  if (app.get('sheet') !== 'own') await app.press('#ownBtn');
+  for (const m of mods) await app.press(`[data-own="${m}"]`);
+  app.$('#ownKey').value = key; await app.fire('#ownKey', 'change'); app.$('#ownName').value = name;
+}
+test('own shortcuts: choose keys, name it, press it, take it away; kept on the phone only', async () => {
+  const app = await launch(); await app.press('#keysBtn');
+  assert.equal(app.$('#ownGroup').hidden, false); assert.deepEqual(ownRow(app), []);
+  await app.press('#ownBtn'); assert.equal(app.get('sheet'), 'own'); assert.equal(app.$('#ownAdd').disabled, true);
+  await make(app, ['shift', 'ctrl'], 't', '  <b>Tab back</b>  '); assert.match(app.$('#ownNote').textContent, /Presses Ctrl\+Shift\+T\./);
+  await app.press('#ownAdd'); assert.equal(app.get('sheet'), 'keys');
+  assert.deepEqual(ownRow(app), [['<b>Tab back</b>'.slice(0, 14), 'ctrl+shift+t']]); assert.equal(app.$('#ownRow').querySelectorAll('b').length, 0);
+  const before = app.asked.length; await app.press('#ownRow button');
+  assert.deepEqual([...app.sent('combo').at(-1).keys], ['ctrl', 'shift', 't']); assert.equal(app.asked.length, before, 'nothing of it goes to the PC but the keys');
+  await make(app, [], 'f5'); await app.press('#ownAdd'); await app.run(500); await app.press('#ownRow button:not([data-k*="+"])'); assert.equal(app.sent('key').at(-1).key, 'f5');
+  assert.deepEqual(JSON.parse(app.get("load('own')")).map(o => o.keys), ['ctrl+shift+t', 'f5']);
+  await app.press('#ownBtn'); await app.run(500); const rm = () => app.$('#ownList').querySelector('button');
+  rm().click(); rm().click(); assert.deepEqual(ownRow(app).map(o => o[1]), ['f5'], 'a second tap right after it does not take the next one too');
+  await app.run(500); rm().click(); assert.deepEqual(ownRow(app), []); assert.equal(app.$('#ownHave').hidden, true); assert.equal(app.get("load('own')"), '[]');
+});
+test('own shortcuts: twelve at most, none twice, and not what Windows takes only from a real keyboard', async () => {
+  const app = await launch(); await app.press('#keysBtn');
+  for (let i = 1; i <= 12; i++) { await make(app, [], 'f' + i); await app.press('#ownAdd'); }
+  assert.equal(ownRow(app).length, 12); await make(app, [], 'a'); assert.equal(app.$('#ownAdd').disabled, true); assert.match(app.$('#ownNote').textContent, /all 12/);
+  app.$('#ownAdd').onclick(); assert.equal(ownRow(app).length, 12);
+  await app.run(500); app.$('#ownList').querySelector('button').click();
+  await make(app, [], 'f2'); assert.equal(app.$('#ownAdd').disabled, true); assert.match(app.$('#ownNote').textContent, /already/);
+  await make(app, ['ctrl', 'alt'], 'delete'); assert.equal(app.$('#ownAdd').disabled, true); assert.match(app.$('#ownNote').textContent, /real keyboard/);
+});
+test('own shortcuts: only keys the PC knows; damaged or made-up entries in the storage are left out', async () => {
+  const good = { name: 'Good', keys: 'ctrl+alt+k' };
+  const own = JSON.stringify([good, null, 5, {}, { name: 'x' }, { name: '', keys: 'a' }, { name: 'cmd', keys: 'calc.exe' }, { name: 'text', keys: 'hello' }, { name: 'p', keys: 'toString' }, { name: 'o', keys: 'alt+ctrl+k' }, { name: 'd', keys: 'ctrl+ctrl+k' }, { name: 'm', keys: 'ctrl' }, { name: 'l', keys: ['a'] }]);
+  assert.deepEqual(ownRow(await launch({ storage: { own } })), [['Good', 'ctrl+alt+k']]);
+  for (const bad of ['{', 'null', '{"a":1}', '"x"']) assert.deepEqual(ownRow(await launch({ storage: { own: bad } })), [], bad);
+  assert.equal(ownRow(await launch({ storage: { own: JSON.stringify(Array(40).fill(good)) } })).length, 12);
+  const app = await launch(), keys = app.$('#ownKey').querySelectorAll('option').map(o => o.value).filter(Boolean);
+  const server = fs.readFileSync(path.join(STATIC, '..', 'server.py'), 'utf8').match(/^VK = \{[\s\S]*?\}/m)[0];
+  for (const k of keys) assert.ok(/^([a-z0-9]|f\d+)$/.test(k) || server.includes(`"${k}"`), k);
+});
+test('own shortcuts are not there when the PC only lets the phone watch', async () => {
+  const app = await launch({ meta: { pc: false, ro: true }, storage: { own: '[{"name":"A","keys":"a"}]' } }); assert.equal(app.$('#ownGroup').hidden, true);
 });

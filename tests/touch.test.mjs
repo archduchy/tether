@@ -661,3 +661,12 @@ test('85: a page zoomed in a Safari tab is not taken for an open keyboard; its p
   const out = await launch({ signedIn: false });
   assert.equal((await out.fire('#login', 'gesturestart')).defaultPrevented, false);
 });
+
+test('the Fit button: only while zoomed in, one tap brings the whole screen back and clicks nothing', async () => {
+  const app = await launch(); assert.equal(app.$('#fitView').hidden, true);
+  await zoomIn(app, 3, 1, 1); assert.equal(app.$('#fitView').hidden, false); assert.ok(app.$('html').classList.contains('zoomed'));
+  const n = all(app).length; await app.press('#fitView'); await app.run(600);
+  assert.deepEqual([...app.get('[zoom, panX, panY]')], [1, 0, 0]); assert.equal(app.$('#fitView').hidden, true); assert.ok(!app.$('html').classList.contains('zoomed'));
+  assert.deepEqual(all(app).slice(n).filter(m => /click|down|move|scroll/.test(m.t)), []);
+  await zoomIn(app, 2); await app.press('#moreBtn'); await app.press('#fitBtn'); await app.run(600); assert.equal(app.$('#fitView').hidden, true, 'the one in Settings too');
+});

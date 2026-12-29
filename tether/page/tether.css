@@ -27,6 +27,7 @@ main:focus,h1:focus{outline:0}
 /* on */
 .ov{display:grid;gap:18px;align-items:start}
 .codes{display:flex;align-items:center;gap:16px;margin-top:10px}
+.codes.under{flex-direction:column;align-items:flex-start}.codes.under .pin{overflow-wrap:anywhere}
 .qr{flex:none;min-width:0;border-radius:10px;background:#fff;overflow:hidden}
 .qr canvas{display:block;position:relative;image-rendering:pixelated}
 .qr:has(#noqr:not([hidden])){flex:1;background:none}
@@ -70,5 +71,7 @@ footer{flex:none;display:flex;justify-content:center;padding:10px 16px 12px;back
  .badge:not([data-k=ok]){display:none}} /* the heading says the same */
 @media (max-width:379px){h1{font-size:28px}.badge{display:none}.card{padding:16px}.codes{gap:12px}#shell .pin{font-size:28px;letter-spacing:.02em}
  .phones .long{display:none}.phones .short{display:inline}.phones p .hint{display:block}}
+/* large text: down to 227 px. The button stands under its phone */
+@media (max-width:299px){main .setrow{flex-wrap:wrap}main .setrow .ctl{max-width:100%;flex-wrap:wrap}.phones li{flex-wrap:wrap}.phones .grow{flex-basis:calc(100% - 40px)}.phones li .btn{margin-left:31px}}
 @media (max-height:560px){.shell{padding-top:8px}.titlerow{margin:0 0 8px}h1{font-size:20px}.ov{gap:10px}#codecard{padding-block:12px}.codes{margin-top:6px}footer{padding-block:7px}}
 @media (forced-colors:active){.qr{forced-color-adjust:none}}

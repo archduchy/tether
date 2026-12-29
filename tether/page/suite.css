@@ -236,6 +236,13 @@ table.sheet{border-collapse:collapse;width:100%;font-size:13.5px;background:var(
 .setrow .hint{color:var(--mute);font-size:12.5px;margin-top:2px;max-width:380px}
 .setrow .ctl{display:flex;align-items:center;gap:8px;flex:none}
 
+/* ---- the sheet with all keys (Suite.keys) */
+.keys{columns:300px 3;column-gap:28px}
+.keys section{break-inside:avoid;margin-bottom:16px}
+.keys h4{margin:0 0 6px;font:600 12.5px var(--sans);color:var(--mute)}
+.keyrow{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:4px 0}
+.keyrow span:last-child{display:flex;gap:4px;flex:none}
+
 /* ---- less motion, less glass, forced colours */
 :root.oa-reduced *,:root.oa-reduced ::before,:root.oa-reduced ::after{transition:none!important;animation:none!important}
 @media (prefers-reduced-motion:reduce){*,::before,::after{transition:none!important;animation:none!important}}

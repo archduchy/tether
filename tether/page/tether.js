@@ -84,12 +84,13 @@
   }
   let lastRoom = 326; // as at first; Settings lies over the page: then the code is drawn for the room it had
   function drawQR() {
-    const c = $('qr'), rows = S.codes && S.codes.qr, ok = goodQR(rows);
+    const c = $('qr'), rows = S.codes && S.codes.qr, ok = goodQR(rows), room = $('codes').clientWidth || lastRoom;
+    $('codes').classList.toggle('under', room < 200); // large text: the PIN stands under the code
     hide(c, !ok); hide($('noqr'), ok || !S.codes);
     if (!ok) { c.width = c.height = 0; c.style.width = c.style.height = ''; return; }
-    const room = $('codes').clientWidth || lastRoom, dpr = window.devicePixelRatio || 1, all = rows.length + 8;
+    const dpr = window.devicePixelRatio || 1, all = rows.length + 8;
     lastRoom = room;
-    const want = Math.min(Math.max(180, Math.min(248, room * .55)), Math.max(120, room - 82));
+    const want = room < 200 ? room : Math.min(Math.max(180, Math.min(248, room * .55)), Math.max(120, room - 82));
     const m = Math.max(2, Math.floor(want * dpr / all + .02)), side = m * all;
     if (c.width === side && c._rows === rows.join('')) return;
     c.width = c.height = side; c.style.width = c.style.height = side / dpr + 'px'; c._rows = rows.join('');
@@ -211,7 +212,7 @@
     const [head, badge, kind] = { off: ['is off', 'Off', ''], starting: ['is starting', 'Starting\u2026', 'info'], on: ['is on', 'On', 'ok'], stopping: ['is turning off', 'Turning off\u2026', 'info'] }[st];
     const inside = $(was === 'on' ? 'onview' : 'offcard').contains(document.activeElement) || $('foot').contains(document.activeElement);
     const title = name ? name + ' ' + head : badge;
-    put($('head'), title); if (document.title !== title) document.title = title;
+    put($('head'), title); if (document.title !== name) document.title = name; // the kit's words use it as the name
     const n = on ? S.phones.length : 0;
     put($('badge'), n ? 'On \u00b7 ' + n + ' connected' : badge); $('badge').dataset.k = kind;
     document.body.dataset.view = view;
@@ -315,7 +316,7 @@
       await off;
     }
     closing = false; // from here on Python may ask again, if a phone is still there
-    await call('win_close');
+    await call('quit'); // not win_close: that may only put the window away
     setTimeout(() => { if (question === q && held(q)) { endQuestion(); toast('Could not close, try again', 'error'); } }, 6000);
   }
 
@@ -325,6 +326,14 @@
     setup = on; Suite.show($('foot'), !on && !$('onview').hidden);
     if (!on && S.codes) { drawQR(); snapQR(); }
   }
+  document.addEventListener('copy', (e) => { // the PIN is never copied as plain text: Python marks it, so that Windows keeps it out of its history
+    const s = getSelection(); if (s.isCollapsed || !s.containsNode($('pin'), true)) return;
+    e.preventDefault(); $('copypin').click();
+  });
+  function codes() { // the icon beside the clock: Show the QR code
+    if (setup) Suite.settings(false);
+    $('scroller').scrollTop = 0;
+  }
   addEventListener('focus', sync);
   addEventListener('resize', () => { if (S.codes) { drawQR(); snapQR(); } });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
@@ -333,8 +342,8 @@
     if ((!document.activeElement || document.activeElement === document.body) && /^(Arrow(Up|Down)|Page(Up|Down)|Home|End)$/.test(e.key)) $('scroller').focus({ preventScroll: true });
   }, true);
 
-  window.tether = Object.freeze({ show, askClose });
-  Suite.init({ onSettings });
+  window.tether = Object.freeze({ show, askClose, codes });
+  Suite.init({ onSettings, keys: [], settingsKey: true });
   if (window.TETHER_STATE) { const s = window.TETHER_STATE; window.TETHER_STATE = null; show(s); } else draw();
   Suite.ready(sync);
 })();

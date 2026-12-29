@@ -91,6 +91,7 @@
     <div id="cur" aria-hidden="true" hidden><svg viewBox="0 0 24 24"><use id="curUse" href="#c-arrow"/></svg></div>
     <div id="ring" aria-hidden="true" hidden></div>
     <div id="lockMark" role="img" aria-label="View locked" hidden><svg class="ic"><use href="#i-lock"/></svg></div>
+    <button id="fitView" aria-label="Show the whole screen" hidden><svg class="ic"><use href="#i-fit"/></svg></button>
     <div id="veil"><div class="spinner"></div><div id="veilText" role="status">Connecting…</div></div>
   </div>
   <div id="clicks" role="group" aria-label="Mouse buttons" hidden>
@@ -105,6 +106,8 @@
     <div class="groups">
       <!-- the keys of the program in front (extras.js) -->
       <div id="appKeys" class="group wide" hidden><h3 id="appName"></h3><div id="appRow" class="row auto" role="group" aria-labelledby="appName"></div></div>
+      <div id="ownGroup" class="group wide" hidden><h3 id="ownTitle">Your shortcuts</h3><div id="ownRow" class="row auto" role="group" aria-labelledby="ownTitle"></div>
+        <button id="ownBtn" class="action"><svg class="ic"><use href="#i-plus"/></svg><span>Add a shortcut</span></button></div>
       <div class="group"><h3>Mouse</h3>
         <div class="row n3"><button class="cap" data-click="right">Right</button><button class="cap" data-click="middle">Middle</button><button class="cap" data-click="double">Double</button></div>
         <div class="row n2 more"><button id="holdBtn" class="cap" aria-pressed="false">Hold</button><button id="holdMidBtn" class="cap" aria-pressed="false">Hold middle</button></div>
@@ -171,6 +174,18 @@
     <p id="winNote" class="note" role="status">Looking…</p>
     <button id="lookBtn" class="action">Zoom to the window in front</button>
     <ul id="winList" class="wins"></ul>
+  </section>
+
+  <!-- own shortcut buttons (extras.js); kept on this phone only -->
+  <section id="own" class="sheet" tabindex="-1" aria-label="Your shortcuts" hidden>
+    <header class="sheet-h"><h2>Your shortcuts</h2><button class="close" data-close>Close</button></header>
+    <div id="ownNew" class="group"><h3>New button</h3>
+      <div class="row n4" role="group" aria-label="Keys that go with it"><button class="cap" data-own="ctrl" aria-pressed="false">Ctrl</button><button class="cap" data-own="alt" aria-pressed="false">Alt</button><button class="cap" data-own="shift" aria-pressed="false">Shift</button><button class="cap" data-own="win" aria-pressed="false">Win</button></div>
+      <div class="row n2 more"><select id="ownKey" class="box line" aria-label="Key"></select><input id="ownName" class="box line" type="text" maxlength="14" autocomplete="off" placeholder="Name" aria-label="Name of the button"></div>
+      <p id="ownNote" class="note" role="status"></p>
+      <button id="ownAdd" class="action wide">Add</button>
+    </div>
+    <div id="ownHave" class="group" hidden><h3>Your buttons</h3><ul id="ownList" class="wins"></ul></div>
   </section>
 
   <section id="more" class="sheet tall" tabindex="-1" aria-label="Settings" hidden>
@@ -242,7 +257,8 @@
     <p>The <b>empty space</b> around the picture is a trackpad in both modes: with the phone upright, your thumb works the space under the picture.</p>
     <p><b>Type</b> opens the phone keyboard with a row of PC keys above it. <b>Ctrl/Alt/Shift/Win</b> apply to the next key you type or press, also to signs such as <b>-</b> and <b>/</b>. <b>Ctrl/Alt/Shift</b> also go with your next tap, drag or scroll on the picture or the trackpad. Double-tap one and it stays on, underlined, until you tap it again, put the phone away or lock the PC. Hold <b>⌫</b>, <b>Del</b>, an arrow or a volume key to repeat it.</p>
     <p>At the top of <b>Keys</b> are the usual keys of the program in front on the PC, such as Roblox Studio, VS Code, a browser or Blender. They follow when you change programs, and are not there for a program Tether has no keys for.</p>
-    <p><b>Keys &gt; Windows</b> lists the open windows. Tap one to bring it to the front, or tap the frame next to it to zoom in on it as well. <b>Settings &gt; Fit</b> shows the whole screen again.</p>
+    <p><b>Keys &gt; Windows</b> lists the open windows. Tap one to bring it to the front, or tap the frame next to it to zoom in on it as well. The round button in the bottom left corner shows the whole screen again.</p>
+    <p><b>Keys &gt; Add a shortcut</b> makes a button of your own: choose the keys, give it a name. Up to 12, kept on this phone only.</p>
     <p><b>Send</b> has a box to write or dictate in. <b>Paste</b> puts the text where the PC's caret is, <b>Paste + Enter</b> presses Enter after it, <b>Clipboard only</b> leaves it ready for Ctrl+V. The text stays in the box until it has gone out, also when the connection breaks, and is never saved.</p>
     <p><b>Send &gt; From iPhone</b> pastes what you copied on the phone straight into the PC, and so does the clipboard button above the phone keyboard. The iPhone asks first: tap its <b>Paste</b> bubble. The text is on the PC's clipboard too afterwards.</p>
     <p><b>Send &gt; Get clipboard</b> shows the text you copied on the PC; a second tap copies it to the phone. <b>Screenshot</b> fetches a full-size picture of the PC's screen to save or share. Both are gone when you close Send.</p>
@@ -250,9 +266,9 @@
     <p><b>Settings &gt; This PC</b> locks the PC, turns its screens off or puts it to sleep, each after a second tap. From the phone you can't unlock it or wake it up.</p>
     <p><b>Keys &gt; Hold</b> keeps the left button pressed until you tap it again, <b>Hold middle</b> the middle one: then a slide turns or moves the view in a 3D program. Both let go by themselves if the phone loses the PC.</p>
     <p>A <b>ring</b> around your finger means a long press has worked: it was a right-click, or on the trackpad you can now drag. <b>Keys &gt; F keys</b> has F1 to F12; swipe that row sideways.</p>
-    <p><b>Zoomed in</b>, the PC sends just the part you're looking at, so small text stays sharp.</p>
+    <p><b>Zoomed in</b>, the PC sends just the part you're looking at, so small text stays sharp. The round button in the bottom left corner, or <b>Settings &gt; Fit</b>, shows the whole screen again.</p>
     <p><b>Pointer speed</b> and <b>Scroll speed</b> in Settings change how far a slide goes. <b>Reversed</b> scrolls the other way, like a mouse wheel.</p>
-    <p><b>Lock view</b> keeps the zoom where it is: two fingers then only scroll. A lock in the bottom left corner shows that it's on.</p>
+    <p><b>Lock view</b> keeps the zoom where it is: two fingers then only scroll. A lock at the bottom left shows that it's on.</p>
     <p><b>Quality &gt; Auto</b> lowers the picture quality when the Wi-Fi can't keep up and raises it again when it can.</p>
     <p><b>Hide mouse pointer</b> takes the pointer off the picture, handy for watching video. It comes back as soon as the mouse moves, from the phone or at the PC.</p>
     <p><b>Stats</b> shows the frame rate, data rate, <b>H.264</b> (sharp, hardware video) or <b>JPEG</b>, and the delay to the PC and back. JPEG on an iPhone means the one-time certificate setup on the sign-in page isn't done yet.</p>
