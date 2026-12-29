@@ -382,7 +382,7 @@ class Others(Temp):
         yes = [([".venv\\Scripts\\python.exe", "server.py"], "D:\\claude\\PhoneRemote\\", py),
                (["python", "server.py", "--port", "8766"], "D:\\claude\\PhoneRemote\\rebuild\\", py),
                (["python", r"E:\stuff\PhoneRemote\server.py"], "C:\\", py)]
-        no = [(["python", "server.py"], "D:\\claude\\grand strategy\\", py), (["python"], "D:\\claude\\PhoneRemote\\", py),
+        no = [(["python", "server.py"], "D:\\claude\\another project\\", py), (["python"], "D:\\claude\\PhoneRemote\\", py),
               (["node", "server.py"], "D:\\claude\\PhoneRemote\\", r"C:\node.exe"),
               (["python", "x.py"], "D:\\claude\\PhoneRemote\\", py),
               (["python", "server.py"], "D:\\claude\\PhoneRemoteOther\\", py)]

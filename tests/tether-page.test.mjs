@@ -193,7 +193,7 @@ test('turning off takes the codes out of the page', async () => {
   for (const status of ['stopping', 'off', 'starting']) {
     await open(ON); await show({ ...ON, phones: [IPHONE] }); await show({ ...OFF, status });
     const h = await ev('document.documentElement.outerHTML+document.body.innerText+document.title');
-    for (const x of ['4821', '0735', '4 8 2 1', '192.168.3', '8765', '17 1E']) assert.ok(!h.replace(/<script[\s\S]*?<\/script>/g, '').includes(x), status + ' ' + x);
+    for (const x of ['4821', '0735', '4 8 2 1', '192.168.1', '8765', '17 1E']) assert.ok(!h.replace(/<script[\s\S]*?<\/script>/g, '').includes(x), status + ' ' + x);
     assert.deepEqual(await ev('[document.querySelector("#qr").width,document.querySelector("#qr")._rows]'), [0, '']);
   }
   await open(ON); await show({ ...ON, status: 'off' }); assert.equal(await text('#pin'), '', 'codes that come with "off" are not drawn'); await clean();
