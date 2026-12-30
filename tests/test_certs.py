@@ -45,7 +45,7 @@ class Folders(test_life.Case):
     def setUp(self):
         super().setUp()
         self.top = Path(tempfile.mkdtemp(prefix="phoneremote-certs-"))
-        self.addCleanup(shutil.rmtree, self.top, True)
+        self.addCleanup(shutil.rmtree, self.top)
         self.old, self.new = self.top / "Local" / "PhoneRemote" / "certs", self.top / "home" / ".phoneremote" / "certs"
         (self.top / "Local").mkdir()
         for name, value in (("CERT_DIR", self.new), ("OLD_CERT_DIR", self.old), ("CA_NAME", "PhoneRemote TEST CA"),
@@ -335,10 +335,10 @@ class Real(unittest.TestCase):
 
     def setUp(self):
         self.top = Path(tempfile.mkdtemp(prefix="phoneremote-certs-"))
-        self.addCleanup(shutil.rmtree, self.top, True)
+        self.addCleanup(shutil.rmtree, self.top)
         self.ip = S.find_ip()[0]
         if not S.on_home_net(self.ip) or self.ip.startswith("127."):
-            self.skipTest("this PC has no home network now")
+            self.fail("no home network: the HTTPS check was not run")
 
     def answers(self):
         with socket.socket() as s:
@@ -353,7 +353,9 @@ class Real(unittest.TestCase):
             time.sleep(0.2)
         log = open(self.top / "log.txt", "wb")
         self.addCleanup(log.close)
-        p = subprocess.Popen([sys.executable, "-B", str(STAGING / "server.py"), "--view-only", "--port", str(PORT)],
+        # Not through the .venv's python.exe: that one only starts the real one, and end() would wait for the wrong process
+        env["__PYVENV_LAUNCHER__"] = sys.executable
+        p = subprocess.Popen([sys._base_executable, "-B", str(STAGING / "server.py"), "--view-only", "--port", str(PORT)],
                              cwd=self.top, env=env, stdout=log, stderr=log, **test_life.HIDDEN)
 
         def end():

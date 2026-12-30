@@ -40,8 +40,9 @@ def environment() -> dict[str, str]:
 class ServerLog:
     """data/server.log: at most 1 MB, then started over. No sign-in code gets in, even if the server printed one."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, log=lambda text: None):
         self.path, self.lock, self.secrets = path, threading.Lock(), set()
+        self.log, self.failed = log, False
 
     def clean(self, text: str) -> str:
         for s in tuple(self.secrets):
@@ -52,13 +53,17 @@ class ServerLog:
 
     def add(self, text: str) -> None:
         data = (self.clean(text.rstrip("\r\n")) + "\n").encode("utf-8", "replace")
+        why = None
         with self.lock:
             try:
                 over = self.path.is_file() and self.path.stat().st_size + len(data) > LOG_CAP
                 with open(self.path, "wb" if over else "ab") as f:
                     f.write(data[-LOG_CAP:])
-            except OSError:
-                pass
+                self.failed = False
+            except OSError as e:
+                why, self.failed = None if self.failed else type(e).__name__, True
+        if why:  # once, until it works again
+            self.log(f"server.log couldn't be written ({why})")
 
 
 class Child:

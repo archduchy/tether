@@ -27,7 +27,7 @@ from . import winapi
 from .about import LAUNCHER, NAME, ROOT, version
 from .window import Api, Window
 
-FIRST_PORT = 8862
+FIRST_PORT = int(os.environ.get("TETHER_TEST_PORT") or 8862)  # runs side by side get a range of their own, 60 ports each
 AGENT = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile Safari/604.1"
 ASKED = "!!document.querySelector('.veil:not(.leaving) #ask')"  # the question is on the screen
 u = ctypes.WinDLL("user32")
@@ -147,13 +147,14 @@ class Phone:
 
 
 def in_files(folder: Path, secrets: list[str]) -> list[str]:
-    """The files that hold one of these texts (as UTF-8 or UTF-16)."""
+    """The files that hold one of these texts (as UTF-8 or UTF-16), and those that can't be read."""
     want = [s.encode(e) for s in secrets for e in ("utf-8", "utf-16-le")]
     bad = []
     for p in folder.rglob("*"):
         try:
             data = p.read_bytes() if p.is_file() else b""
         except OSError:
+            bad.append(f"unreadable: {p.relative_to(folder)}")
             continue
         if any(w in data for w in want):
             bad.append(str(p.relative_to(folder)))
@@ -161,7 +162,7 @@ def in_files(folder: Path, secrets: list[str]) -> list[str]:
 
 
 def clean(folder: Path) -> bool:
-    end = time.monotonic() + 45  # on a full PC Windows took up to 23 s to clear the window's program away (measured 2026-12-29)
+    end = time.monotonic() + 45  # the window's program may take this long to end
     while True:
         shutil.rmtree(folder, ignore_errors=True)
         if not folder.exists():

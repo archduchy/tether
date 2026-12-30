@@ -307,9 +307,8 @@ test('app.css: text can be read in both themes and all accents', () => {
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
   for (const [name, c] of [['dark', dark], ['light', { ...dark, ...light }]]) for (const bg of ['--card', '--canvas', '--bar'])
     for (const fg of ['--ink', '--ink2', '--mute', '--badfg', '--warnfg', '--okfg']) assert.ok(ratio(c[fg], c[bg]) >= 4.5, `${name} ${fg} on ${bg}: ${ratio(c[fg], c[bg]).toFixed(2)}`);
-  // white on the suite's blue stays as Keystone has it, 4.0 in the dark theme (decided for all the apps, 2026-12-24)
-  assert.deepEqual([dark['--btn'], light['--btn']], ['#4b76ff', '#2f5bff']);
-  for (const m of t.matchAll(/\[data-accent="(\w+)"\]\s*\{\s*--blue:(#\w+)/g)) if (m[1] !== 'blue') assert.ok(ratio('#ffffff', m[2]) >= 4.5, `white on ${m[1]} ${m[2]}: ${ratio('#ffffff', m[2]).toFixed(2)}`);
+  for (const [name, c] of [['dark', dark['--btn']], ['light', light['--btn']]]) assert.ok(ratio('#ffffff', c) >= 4.5, `white on the button, ${name} ${c}: ${ratio('#ffffff', c).toFixed(2)}`);
+  for (const m of t.matchAll(/\[data-accent="(\w+)"\]\s*\{\s*--blue:(#\w+)/g)) assert.ok(ratio('#ffffff', m[2]) >= 4.5, `white on ${m[1]} ${m[2]}: ${ratio('#ffffff', m[2]).toFixed(2)}`);
 });
 test('the look is set in the head, as app.js sets it', () => {
   assert.ok(/<script src="look\.js"><\/script>[\s\S]*<\/head>/.test(read('index.html')));
@@ -324,9 +323,10 @@ test('icons: Lucide only, every one that is used is there', () => {
   const window = {}, sprite = { appendChild: s => made.push(s) };
   vm.runInNewContext(read('icons.js') + '\n' + read('icons-phone.js'), { window, document: { getElementById: id => (id === 'sprite' ? sprite : null), createElementNS: node } });
   const ids = made.map(s => s.at.id); assert.equal(new Set(ids).size, ids.length); assert.ok(made.every(s => s.kids.length && s.kids.every(p => p.at.d)));
-  const html = read('index.html'), app = read('app.js'), extra = read('extras.js'), used = new Set([...(html + app).matchAll(/#i-(\w+)/g)].map(m => m[1]));
+  const html = read('index.html'), app = read('app.js'), extra = read('extras.js') + '\n' + read('taste.js'), used = new Set([...(html + app).matchAll(/#i-(\w+)/g)].map(m => m[1]));
   for (const m of (app + extra).matchAll(/(?:setIcon\(\$\('\w+'\),|\bicon\(|const kind = again)([^;]*)/g)) for (const q of m[1].split(')')[0].matchAll(/(?:^|[?:]) ?'(\w+)'/g)) used.add(q[1]);
-  for (const n of ['gear', 'chevup', 'refresh', 'x', 'shot', 'unfull', 'pad', 'warn']) assert.ok(used.has(n), n + ' is looked for');
+  for (const m of /const SIGN = \{([^}]*)\}/.exec(extra)[1].matchAll(/'(\w+)'/g)) used.add(m[1]);
+  for (const n of ['gear', 'chevup', 'refresh', 'x', 'shot', 'unfull', 'pad', 'warn', 'taste', 'undo', 'video', 'play', 'mute']) assert.ok(used.has(n), n + ' is looked for');
   for (const n of used) assert.ok(ids.includes('i-' + n), n);
   assert.doesNotMatch(html, /id="i-/, 'no drawn ones in the page'); for (const f of ['icons.js', 'icons-phone.js']) assert.match(read(f), /Lucide[\s\S]*ISC License/);
   assert.match(html, /id="sprite"[\s\S]*<script src="icons\.js"><\/script>\s*<script src="icons-phone\.js"><\/script>/);

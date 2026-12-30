@@ -13,6 +13,7 @@
 <link rel="apple-touch-icon" href="icon-180-2.png">
 <script src="look.js"></script>
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="taste.css">
 <title>Tether</title>
 </head>
 <body>
@@ -190,6 +191,7 @@
 
   <section id="more" class="sheet tall" tabindex="-1" aria-label="Settings" hidden>
     <header class="sheet-h"><h2>Settings</h2><button class="close" data-close>Close</button></header>
+    <button id="tasteRow" class="setting" hidden><span><b>Taste</b><small id="tasteNote"></small></span><svg class="ic"><use href="#i-next"/></svg></button>
     <div class="group"><h3>Picture</h3>
     <div class="field" id="monField" hidden><span class="label" id="monLabel">Screen</span><div class="seg" id="monSeg" role="group" aria-labelledby="monLabel"></div></div>
     <div class="field"><span class="label" id="qualLabel">Quality <i id="qualNote"></i></span>
@@ -294,6 +296,7 @@
     <button id="typeBtn" class="tool"><svg class="ic"><use href="#i-kbd"/></svg><span>Type</span></button>
     <button id="keysBtn" class="tool" aria-expanded="false" aria-controls="keys"><svg class="ic"><use href="#i-grid"/></svg><span>Keys</span></button>
     <button id="sendBtn" class="tool" aria-expanded="false" aria-controls="send" hidden><svg class="ic"><use href="#i-send"/></svg><span>Send</span></button>
+    <button id="tasteBtn" class="tool" aria-expanded="false" aria-controls="taste" hidden><svg class="ic"><use href="#i-taste"/></svg><span>Taste</span><i id="tasteNum" aria-hidden="true" hidden></i></button>
     <button id="soundBtn" class="tool"><svg class="ic"><use href="#i-mute"/></svg><span>Sound</span></button>
     <button id="moreBtn" class="tool" aria-expanded="false" aria-controls="more"><svg class="ic"><use href="#i-gear"/></svg><span>Settings</span></button>
     <button id="hideBtn" class="tool"><svg class="ic"><use href="#i-down"/></svg><span>Hide</span></button>
@@ -309,6 +312,31 @@
     <button id="stripKeys" class="cap" aria-label="More keys" aria-expanded="false" aria-controls="keys"><svg class="ic"><use href="#i-grid"/></svg></button>
   </div>
   <button id="showBar" aria-label="Show the toolbar" hidden><svg class="ic"><use href="#i-chevup"/></svg></button>
+  <!-- Taste (taste.js): over everything, and the picture of the PC goes on under it. Shown only when the PC has it -->
+  <section id="taste" role="dialog" aria-modal="true" aria-labelledby="tasteTitle" tabindex="-1" hidden>
+    <header class="t-head"><button id="tasteBack" class="t-round" aria-label="Back to all boards" hidden><svg class="ic"><use href="#i-back"/></svg></button><h2 id="tasteTitle">Taste</h2><button id="tasteClose" class="close">Close</button></header>
+    <div id="tasteList"></div>
+    <div id="tasteBoard" hidden>
+      <p id="tasteAsk"></p>
+      <div id="tasteStage" role="group" aria-label="Picture">
+        <div id="tasteTrack"></div>
+        <button id="tastePrev" class="t-round t-turn" aria-label="Previous picture"><svg class="ic"><use href="#i-back"/></svg></button>
+        <button id="tasteNext" class="t-round t-turn" aria-label="Next picture"><svg class="ic"><use href="#i-next"/></svg></button>
+        <button id="tasteSound" class="t-round t-turn" aria-label="Sound" aria-pressed="false" hidden><svg class="ic"><use href="#i-mute"/></svg></button>
+      </div>
+      <div id="tasteStrip" role="group" aria-label="All pictures"></div>
+      <div id="tasteVotes" class="row n3" role="group" aria-label="Your answer"><button class="cap" data-v="yes" aria-pressed="false">Yes</button><button class="cap" data-v="no" aria-pressed="false">No</button><button class="cap" data-v="maybe" aria-pressed="false">Maybe</button></div>
+      <div id="tastePanel">
+        <h3 id="tasteName" aria-live="polite"></h3><p id="tasteAbout"></p>
+        <form id="tasteForm" class="t-say"><textarea id="tasteField" class="box" rows="1" maxlength="2000" enterkeyhint="done" placeholder="Say something"></textarea><button id="tasteSave" class="cap" type="submit" disabled>Save</button></form>
+        <ul id="tasteSaid" class="wins"></ul>
+        <div id="tasteWhole"><h3>All of them</h3>
+          <form id="tasteAllForm" class="t-say"><textarea id="tasteAllField" class="box" rows="1" maxlength="2000" enterkeyhint="done" placeholder="Say something" aria-label="Say something about all of them"></textarea><button id="tasteAllSave" class="cap" type="submit" disabled>Save</button></form>
+          <ul id="tasteAllSaid" class="wins"></ul></div>
+        <div class="row n2 t-end"><button id="tasteUndo" class="cap"><svg class="ic"><use href="#i-undo"/></svg>Undo</button><button id="tasteDone" class="cap"><svg class="ic"><use href="#i-check"/></svg>Done</button></div>
+      </div>
+    </div>
+  </section>
   <textarea id="kb" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Type on the PC"></textarea>
 </div>
 
@@ -317,5 +345,6 @@
 <script src="motion.js"></script>
 <script src="app.js"></script>
 <script src="extras.js"></script>
+<script src="taste.js"></script>
 </body>
 </html>

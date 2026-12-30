@@ -92,6 +92,7 @@ async function open(state = null, { w = 400, h = 760, dpr = 1, theme = 'dark', c
   const f = path.join(dir, 'page.html'); fs.writeFileSync(f, html);
   await send('Page.navigate', { url: pathToFileURL(f).href });
   for (let i = 0; i < 100; i++) { await sleep(40); if (await ev('document.readyState==="complete"&&!!window.tether&&!!window.calls').catch(() => false)) break; }
+  assert.ok(await ev('document.readyState==="complete"&&!!window.tether&&!!window.calls'), 'the page did not load');
   await sleep(60);
 }
 async function shot(name) {
@@ -101,7 +102,7 @@ async function shot(name) {
 }
 const grey = (png, b) => Number(py(`import sys,cv2,numpy as n\ni=cv2.imdecode(n.frombuffer(sys.stdin.buffer.read(),n.uint8),0)[${b[1]}:${b[1] + b[2]},${b[0]}:${b[0] + b[2]}]\nprint(int(((i>4)&(i<251)).sum()))`, png));
 // The whole window as a phone's camera sees it: turned, larger, a little soft. Every view must read the same.
-// OpenCV has two ways to find a code and each misses about one view in twenty here, so either may read it.
+// A view counts as read when either of OpenCV's two detectors reads it.
 const decode = (png) => JSON.parse(py(`import sys,cv2,json,numpy as n
 i=cv2.imdecode(n.frombuffer(sys.stdin.buffer.read(),n.uint8),1); h,w=i.shape[:2]; out=[]
 for a in (-15,-6,0,6,15):
@@ -383,7 +384,7 @@ test('large text (150 %): the window as small as it gets still shows a code that
     await open({ ...ON, phones: [IPHONE] }, { w, h, dpr }); const where = `${w}x${h}@${dpr}`; await shot('large-' + w);
     const bad = await ev(`[...document.querySelectorAll('main *,footer *,.chrome *')].filter(n=>{if(!n.getClientRects().length||n.closest('.sr')||n.closest('svg'))return false;const r=n.getBoundingClientRect();return r.left<-.5||r.right>innerWidth+.5||(getComputedStyle(n).display!=='inline'&&n.scrollWidth>n.clientWidth+1&&n.clientWidth>0)}).map(n=>n.tagName+'.'+n.id+n.className+' '+n.innerText.slice(0,60)+n.scrollWidth+'/'+n.clientWidth)`);
     assert.deepEqual(bad, [], where); await ev('document.querySelector("#qr").scrollIntoView({block:"center"})'); await sleep(40);
-    const seen = decode(await shot()); assert.ok(seen.filter((x) => x === LINK).length >= 8, where + ' ' + seen.filter((x) => x === LINK).length);
+    const seen = decode(await shot()); assert.deepEqual(seen.flatMap((x, i) => x === LINK ? [] : [`view ${i}: ${x ? 'something else' : 'nothing'}`]), [], where);
   }
   await clean();
 });
@@ -407,7 +408,7 @@ test('the window buttons, full screen and dragging', async () => {
   await ev('(()=>{const b=document.querySelector(".tbar"),m=(t,x)=>b.dispatchEvent(new MouseEvent(t,{bubbles:true,button:0,screenX:x,screenY:5}));m("mousedown",5);m("mousemove",7);m("mousemove",20);m("mouseup",20)})()');
   assert.deepEqual(await calls(), [['win_drag', 'move']]);
 });
-test('text is readable in both looks (4.5 : 1, white on the blue button 3 : 1) and every control has a name', async () => {
+test('text is readable in both looks (4.5 : 1) and every control has a name', async () => {
   for (const theme of ['dark', 'light']) for (const st of [{ ...ON, phones: [IPHONE, IPAD], others: [{ port: 1 }], away: 1, net: { ok: false, why: 'no_wifi' } }, { ...OFF, fail: { why: 'libraries', text: 'aiohttp' } }, { ...OFF, status: 'starting' }]) {
     await open(st, { theme }); if (st.codes) await click('#helpbtn');
     const r = await ev(() => {
@@ -419,7 +420,7 @@ test('text is readable in both looks (4.5 : 1, white on the blue button 3 : 1) a
         if (!n.getClientRects().length || n.closest('.sr,svg,script') || ![...n.childNodes].some((c) => c.nodeType === 3 && c.data.trim())) continue;
         const bg = []; for (let p = n; p; p = p.parentElement) bg.unshift(getComputedStyle(p).backgroundColor);
         const a = lum(over(bg)), b = lum(over([...bg, getComputedStyle(n).color])), k = (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
-        if (k < (n.closest('.btn.primary:not([aria-disabled])') ? 3 : 4.5)) low.push(n.tagName + '#' + n.id + '.' + n.className + ' ' + k.toFixed(2));
+        if (k < 4.5) low.push(n.tagName + '#' + n.id + '.' + n.className + ' ' + k.toFixed(2));
       }
       return { low, nameless: [...document.querySelectorAll('button')].filter((b) => !(b.getAttribute('aria-label') || b.textContent.trim())).map((b) => b.id) };
     });

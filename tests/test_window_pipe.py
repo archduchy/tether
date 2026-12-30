@@ -1,11 +1,11 @@
 """server.py --window: the pipe between the PC window and the server (docs/window-design.md), with the real process and
 real pipes on port 8861. Its input goes into a file, never to Windows, and its certificate folder is a temporary one.
-How long Windows and the graphics driver need to clear a process away after its end (0.1 to 4 s on a busy PC) is not
-the server's doing, so "ended" is the moment it calls TerminateProcess.
+"Ended" is the moment the server calls TerminateProcess; Windows and the graphics driver clear the process away after it.
 
 Run from staging/:  ../.venv/Scripts/python.exe -m unittest tests.test_window_pipe
 """
 import asyncio
+import errno
 import hashlib
 import json
 import os
@@ -185,16 +185,17 @@ class Server:
         for f in (self.p.stdin, self.p.stdout, self.p.stderr):
             try:
                 f.close()
-            except OSError:
-                pass
-        shutil.rmtree(self.folder, ignore_errors=True)
+            except OSError as e:
+                if e.errno not in (errno.EPIPE, errno.EINVAL):
+                    raise
+        shutil.rmtree(self.folder)
 
 
 def read_qr(rows):
     dark = np.array([[c == "1" for c in row] for row in rows])
     picture = np.where(np.pad(dark, 4), 0, 255).astype(np.uint8)
     picture = cv2.resize(picture, None, fx=8, fy=8, interpolation=cv2.INTER_NEAREST)
-    # The plain detector can't read about 1 random code in 75 (phones can): then the other one has a try
+    # OpenCV has two QR detectors; a code counts as read when either reads it
     return cv2.QRCodeDetector().detectAndDecode(picture)[0] or cv2.QRCodeDetectorAruco().detectAndDecode(picture)[0]
 
 
@@ -395,10 +396,10 @@ class Real(unittest.IsolatedAsyncioTestCase):
         pids = set(map(int, (await self.wait(s, "pids"))["pids"]))
         self.assertTrue(pids)
         s.p.kill()
-        end = time.monotonic() + 12  # it ends itself within 4; clearing it away is up to Windows
+        end = time.monotonic() + 4
         while any(winapi.alive(p) for p in pids) and time.monotonic() < end:
             await asyncio.sleep(0.05)
-        print(f"\n[window killed: its server gone after {time.monotonic() - end + 12:.2f} s]", file=sys.stderr)
+        print(f"\n[window killed: its server gone after {time.monotonic() - end + 4:.2f} s]", file=sys.stderr)
         self.assertFalse([p for p in pids if winapi.alive(p)])
         self.assertEqual([i for i in s.input() if i[1] in (2, 4)], [(0, 2), (0, 4)])
 

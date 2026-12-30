@@ -61,7 +61,7 @@ def end(which):
     for k in which:
         s, sid = phones.pop(k); sessions.pop(sid, None)
         try: s.sendall(b"\x88\x02" + struct.pack(">H", 4001))
-        except OSError: pass
+        except ConnectionError: pass
     show(); tell(t="codes", **codes())
 def one(s):
     f = s.makefile("rb"); first = f.readline().decode(); head = {}
@@ -81,7 +81,7 @@ def one(s):
     k = "%016x" % random.getrandbits(64); phones[k] = (s, sid); show()
     try:
         while f.read(1): pass
-    except OSError: pass
+    except ConnectionError: pass
     if phones.pop(k, None): show()
 if port:
     l = socket.socket(); l.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1); l.bind(("127.0.0.1", port)); l.listen()
@@ -121,11 +121,13 @@ class Temp(unittest.TestCase):
         self.addCleanup(self.clean)
 
     def clean(self):
-        for _ in range(40):
+        for _ in range(39):
             shutil.rmtree(self.dir, ignore_errors=True)
             if not self.dir.exists():
                 return
             time.sleep(0.1)
+        if self.dir.exists():
+            shutil.rmtree(self.dir)  # raises what keeps it
 
     def control(self, way="", *args, **more):
         script = self.dir / "stand_in.py"
@@ -361,6 +363,21 @@ class Server(Temp):
         finally:
             winapi.listeners = real
 
+    def test_an_api_error_isnt_nobody(self):
+        table = unittest.mock.Mock()
+        table.GetExtendedTcpTable.return_value = 87
+        with unittest.mock.patch.object(winapi, "_ip", table):
+            with self.assertRaises(OSError):
+                winapi.listeners(1, 65535)
+            c = self.control()
+            c.find = lambda mine: ch.others(mine)
+            c.look()
+            c._start()  # the port it had can't be looked at: said, and it starts all the same
+        try:
+            self.assertIn("looking for other servers failed: OSError", self.logs)
+        finally:
+            c.turn_off()
+
     def test_log_starts_over(self):
         log = ch.ServerLog(self.dir / "server.log")
         for _ in range(25):
@@ -457,8 +474,7 @@ class Bridge(unittest.TestCase):
 
     def test_page_text(self):
         for f in ("index.html", "tether.css", "tether.js"):
-            if not (tw.PAGE / f).is_file():
-                self.skipTest("the page isn't there yet")
+            self.assertTrue((tw.PAGE / f).is_file(), f)
         text = tw.build_page("light", {"name": "</script><b>"})
         self.assertNotRegex(text, r"/\*(SUITE_\w+|CSS|DATA|EXTRA)\*/|class=\"THEME")
         self.assertNotIn("</script><b>", text)
@@ -482,13 +498,11 @@ class Bridge(unittest.TestCase):
 
 
 class Kit(unittest.TestCase):
-    @unittest.skipUnless((KIT / "sync.py").is_file(), "the kit isn't on this PC")
     def test_copies_are_the_kits(self):
         r = subprocess.run([sys.executable, "-B", str(KIT / "sync.py"), str(STAGING), "--check"], capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, creationflags=HIDDEN)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    @unittest.skipUnless((LOGO_KIT / "logo.py").is_file(), "the kit isn't on this PC")
     def test_bar_logo_is_the_family_one(self):
         r = subprocess.run([sys.executable, "-B", str(LOGO_KIT / "logo.py"), str(LOGO_KIT.parent / "logo" / "family" / "tether" / "svg"), "tether"],
                            capture_output=True, text=True, stdin=subprocess.DEVNULL, creationflags=HIDDEN)
@@ -878,6 +892,43 @@ class Kept(Temp):
         self.assertEqual(json.loads(p.read_text(encoding="utf-8")), {"max": True})
         self.assertIn("PermissionError", (self.dir / "app.log").read_text(encoding="utf-8"))
 
+    def test_a_look_or_place_that_was_not_saved_is_said(self):
+        me, log = tw.Window(self.dir, hidden=True), self.dir / "app.log"
+        self.assertTrue(me.look_save(theme="light"))
+        self.assertFalse(log.exists())
+        with unittest.mock.patch.object(tw.os, "replace", mock_busy):
+            self.assertIs(me.look_save(theme="dark"), False)
+        self.assertIn("theme not saved in settings.json", log.read_text(encoding="utf-8"))
+        self.assertEqual(json.loads((self.dir / "settings.json").read_text(encoding="utf-8")), {"theme": "light"})
+        place = unittest.mock.Mock(on=True)
+        place.place.show, place.place.flags = 1, 0
+        place.place.normal = unittest.mock.Mock(left=10, top=20, right=510, bottom=720)
+        me.shell, me.full = unittest.mock.Mock(), place
+        log.unlink()
+        me.save_place()
+        self.assertFalse(log.exists())
+        self.assertEqual(json.loads((self.dir / "window.json").read_text(encoding="utf-8")), {"rect": [10, 20, 510, 720], "max": False})
+        with unittest.mock.patch.object(tw.os, "replace", mock_busy):
+            me.save_place()
+        self.assertIn("the window's place was not saved", log.read_text(encoding="utf-8"))
+
+    def test_logs_that_cant_be_written_are_said(self):
+        me, err = tw.Window(self.dir, hidden=True), io.StringIO()
+        (self.dir / "app.log").mkdir()
+        with unittest.mock.patch.object(sys, "stderr", err):
+            me.log("a made-up line")
+        self.assertIn("app.log couldn't be written (PermissionError)", err.getvalue())
+        self.assertIn("a made-up line", err.getvalue())
+        (self.dir / "app.log").rmdir()
+        path = self.dir / "server.log"
+        path.mkdir()
+        for _ in range(3):
+            me.control.server_log.add("x")
+        self.assertEqual((self.dir / "app.log").read_text(encoding="utf-8").count("server.log couldn't be written (PermissionError)"), 1)
+        path.rmdir()
+        me.control.server_log.add("x")
+        self.assertEqual(path.read_text(encoding="utf-8"), "x\n")
+
     def test_no_code_gets_into_the_log(self):
         """The kit logs the start of a message it couldn't use, and a state holds the codes."""
         me = tw.Window(self.dir, hidden=True)
@@ -937,7 +988,7 @@ class Clipboard(unittest.TestCase):
         r = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True, creationflags=HIDDEN, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         if r.stdout.strip() == "skip":
-            self.skipTest("Windows gave no window station of its own")
+            self.fail("Windows gave no window station of its own: the clipboard was not checked")
         self.assertEqual(r.stdout.splitlines(), ["True ('test-pin', ['00000000', '00000000', '00000000'])",
                                                  "True ('test-address', [None, None, None])"])
 
@@ -951,6 +1002,29 @@ class Files(Temp):
         for f in e["wordmark"]["dark"], e["wordmark"]["light"]:
             self.assertTrue((STAGING / f).is_file(), f)
         self.assertRegex(about.version(), r"^\d+\.\d+\.\d+$")
+
+    def test_a_damaged_version_file_is_said(self):
+        self.assertEqual(about.version(self.dir), "", "no file")
+        (self.dir / "version.json").write_text("{oh", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            about.version(self.dir)
+        with unittest.mock.patch.object(ct, "version", lambda: about.version(self.dir)):
+            c = self.control()
+        self.assertEqual((c.state()["version"], [l for l in self.logs if "version.json" in l]), ("", ["version.json couldn't be read (JSONDecodeError)"]))
+
+    def test_the_leak_check_counts_a_file_it_cant_read(self):
+        from tether.selftest import in_files
+        (self.dir / "a.log").write_text("pin 12345678", encoding="utf-8")
+        (self.dir / "b.log").write_text("nothing", encoding="utf-8")
+        real = Path.read_bytes
+
+        def read(p):
+            if p.name == "b.log":
+                raise PermissionError(13, "in use")
+            return real(p)
+        self.assertEqual(in_files(self.dir, ["12345678"]), ["a.log"])
+        with unittest.mock.patch.object(Path, "read_bytes", read):
+            self.assertEqual(sorted(in_files(self.dir, ["12345678"])), ["a.log", "unreadable: b.log"])
 
     def test_name_in_one_place(self):
         for p in [*(STAGING / "tether").glob("*.py"), STAGING / "go-live.py"]:
@@ -1025,6 +1099,18 @@ class GoLive(Temp):
         self.assertEqual((code, self.files(), self.shortcuts), (0, self.before, []))
         self.assertIn("static/dead/old.js", out)
         self.assertFalse((self.root / "backups").exists())
+
+    def test_a_version_file_that_cant_be_read_is_said(self):
+        self.write(self.staging, {"version.json": "{oh"})
+        code, out = self.run_it("--check")
+        self.assertNotEqual(code, 0)
+        self.assertIn("can't be read (JSONDecodeError)", out)
+        self.assertEqual(self.files(), self.before)
+        self.write(self.staging, {"version.json": '{"version": "1.0.0"}'})
+        self.write(self.root, {"version.json": "[]"})  # the one that is replaced: said, and no reason to stop
+        code, out = self.run_it()
+        self.assertEqual(code, 0, out)
+        self.assertIn("can't be read (TypeError)", out)
 
     def test_nothing_of_the_app_can_be_missing(self):
         """A file that is not in staging goes from the root too, so each file of code is one it asks for first."""
@@ -1161,7 +1247,7 @@ def window():
         return subprocess.run([sys.executable, "-B", str(STAGING / about.LAUNCHER), "--selftest", "--server",
                                str(folder / "stand_in.py")], creationflags=HIDDEN, stdin=subprocess.DEVNULL).returncode
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        shutil.rmtree(folder)
 
 
 if __name__ == "__main__":

@@ -77,7 +77,7 @@ class Control:
         self.changed, self.put, self.command, self.folder = changed, put, command, folder
         self.find, self.log = find, log
         self.start_seconds, self.stop_seconds = start_seconds, stop_seconds
-        self.server_log = ch.ServerLog(Path(data) / "server.log")
+        self.server_log = ch.ServerLog(Path(data) / "server.log", log)
         self.lock = threading.Lock()  # held only for looking and noting, never while waiting for something
         self.status, self.child = "off", None
         self.codes = self.net = self.fail = None
@@ -88,7 +88,11 @@ class Control:
         self.shut = False             # the window is closing: nothing may be turned on any more
         self.settled = threading.Event()  # no start is between "turn on" and having its process (or none)
         self.settled.set()
-        self.version = version()
+        try:
+            self.version = version()
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            self.version = ""
+            log(f"version.json couldn't be read ({type(e).__name__})")
 
     # ---- what the page sees ------------------------------------------------------------------------------------------
     def state(self) -> dict:
@@ -185,7 +189,10 @@ class Control:
             return self.status == "starting" and not self.shut
 
     def _start(self) -> None:
-        ch.wait_for_port(*self.last, wanted=self._wanted)
+        try:
+            ch.wait_for_port(*self.last, wanted=self._wanted)
+        except OSError as e:
+            self.log(f"couldn't look whether the port is free again: {type(e).__name__}")
         self.look()  # so the page can say that another one runs, and on which port
         command = self.command
         if command is None:

@@ -29,7 +29,7 @@ const swipeWord = (app, w) => edit(app, v => v + (/\s$/.test(v) ? '' : ' ') + w)
 const keydown = (app, key, more = {}) => app.fire('#kb', 'keydown', { key, code: '', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, ...more });
 const cssVar = (app, k) => app.get(`root.style.getPropertyValue('${k}')`);
 const vvp = app => app.globals.visualViewport;
-async function keyboard(app, height, more = {}) { Object.assign(vvp(app), { height, ...more }); await app.fire(vvp(app), 'resize').catch(() => {}); vvp(app).hear({ type: 'resize', app }); app.raise(); }
+async function keyboard(app, height, more = {}) { Object.assign(vvp(app), { height, ...more }); await app.fire(vvp(app), 'resize'); }
 const mac = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)', win = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140', android = 'Mozilla/5.0 (Linux; Android 16) Chrome/140';
 
 // ------------------------------------------------------------ 88, 39: armed keys with signs

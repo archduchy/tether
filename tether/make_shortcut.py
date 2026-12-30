@@ -31,8 +31,8 @@ def program(root: Path) -> Path:
         exe = Path(json.loads((root / "overarch-entry.json").read_text(encoding="utf-8-sig"))["run"][0])
         if exe.is_file():
             return exe
-    except (OSError, ValueError, KeyError, IndexError, TypeError):
-        pass
+    except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+        print(f"overarch-entry.json couldn't be read ({type(e).__name__}); using pythonw")
     return Path(sys.base_prefix) / "pythonw.exe"
 
 

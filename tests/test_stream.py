@@ -297,7 +297,7 @@ class LinkWindow(WithClock):
         some = sorted(d for t, d in delays if start <= t < end)
         return some[len(some) // 2]
 
-    def test_a_full_line_doesnt_queue_more_and_more(self):  # the queue was taken for a longer way after 2 x MEMORY
+    def test_a_full_line_doesnt_queue_more_and_more(self):
         for mbit, mbps in ((3, 4), (12, 16), (8, 16)):
             link = S.Link()
             delays = self.play_line(link, mbit, mbps, 0.006, 6 * S.Link.MEMORY)
@@ -375,7 +375,7 @@ class Auto(WithClock):
                 levels.append(level)
         return levels
 
-    def test_a_still_picture_gets_sharp_again(self):  # it stayed at Low for as long as nothing moved
+    def test_a_still_picture_gets_sharp_again(self):
         self.assertEqual(self.still(S.AutoQuality(), "low", 40), ["low", "med", "high"])
         self.assertEqual(self.feed(S.AutoQuality(), "low", 40, fps=1, size=500), ["low", "med", "high"])
 
@@ -431,7 +431,6 @@ def avcc_parts(config):
     return a, a[8:8 + n]
 
 
-@unittest.skipIf(av is None, "PyAV isn't installed")
 class Sps(unittest.TestCase):
     def test_says_no_reordering_and_still_decodes(self):  # research: latency-video
         tried = 0
@@ -439,8 +438,9 @@ class Sps(unittest.TestCase):
             with mock.patch.object(S, "H264_ENCODERS", [one]):
                 try:
                     enc = S.H264(320, 240, 4, 30)
-                except RuntimeError:
-                    continue  # not on this PC
+                except RuntimeError as e:
+                    print(f"\n[{one[0]}: not on this PC: {e}]", file=sys.stderr)
+                    continue
             tried += 1
             src, config, frames = cv2.GaussianBlur(text(320, 480), (0, 0), 6), None, []
             for i in range(12):
@@ -502,7 +502,6 @@ class Sps(unittest.TestCase):
         self.assertEqual([S.sps_no_reorder(s) for s in odd[:5]], odd[:5])
 
 
-@unittest.skipIf(av is None, "PyAV isn't installed")
 class Encoder(unittest.TestCase):
     def mbps(self, fps):
         enc = S.H264(640, 360, 4, fps)
@@ -646,7 +645,6 @@ class KeyFrames(WithFakeEncoder):
         self.assertGreater(self.check_decodable(phone), 0)
         self.assertEqual(FakeEncoder.opened, 1)
 
-    @unittest.skipIf(av is None, "PyAV isn't installed")
     def test_with_a_real_encoder_and_decoder(self):
         rng = random.Random(3)
 
@@ -682,8 +680,8 @@ REAL_H264 = S.H264
 
 
 class TwoAtOnce(unittest.TestCase):
-    """h264_amf on a busy PC gives no picture for one it is handed and two for the next. A phone's decoder takes one
-    message for one picture: glued together, the second was lost and everything after it built on nothing."""
+    """h264_amf can give no picture for one it is handed and two for the next. A phone's decoder takes one message for one
+    picture."""
     SPS, PPS = bytes.fromhex("6742c01fda014016e84000000300400000 0f23c60ca8".replace(" ", "")), bytes.fromhex("68ce3c80")
 
     class Late:  # an encoder context that hands out `plan[i]` packets at the i-th picture
@@ -723,7 +721,6 @@ class TwoAtOnce(unittest.TestCase):
             out.append([m for m in (first, *enc.more) if m[0] is not None])
         return out
 
-    @unittest.skipIf(av is None, "PyAV isn't installed")
     def test_each_picture_is_a_message_of_its_own(self):
         for glued in (False, True):
             out = self.run_it(self.encoder([1, 0, 2, 1, 0, 0, 3], glued), 7, keys=(0, 4))
@@ -737,7 +734,6 @@ class TwoAtOnce(unittest.TestCase):
                 self.assertEqual(int.from_bytes(data[9:13], "big"), 7)
                 self.assertEqual(len(data), 9 + 2 * (4 + 7), "and nothing of another")
 
-    @unittest.skipIf(av is None, "PyAV isn't installed")
     def test_each_says_which_part_of_the_screen_it_shows(self):
         flat = [m for o in self.run_it(self.encoder([1, 0, 2, 0, 2], False), 5) for m in o]
         self.assertEqual([d[1:9] for d, _ in flat], [bytes([i]) * 8 for i in range(5)])
@@ -1176,7 +1172,6 @@ class Capture(unittest.TestCase):
             self.assertIsNotNone(s.cam)
             self.assertEqual(s.latest()[0][0, 0, 0], 7)
 
-    @unittest.skipIf(S.dxcam is None, "dxcam isn't installed")
     def test_pointer_moves_are_skipped_before_the_copy(self):  # 23, 108
         self.assertTrue(S.POINTER_SKIPPED)
 

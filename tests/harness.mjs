@@ -477,7 +477,7 @@ export async function launch(opt = {}) {
   app.routes = { 'api/check': { ok: opt.signedIn !== false, digits: 0, ro: false }, login: { ok: true }, logout: { ok: true }, ...opt.routes };
   async function fetchFake(url, init = {}) {
     const name = String(url).replace(/^\//, ''), req = { url: name, method: init.method || 'GET', headers: init.headers || {}, body: init.body, at: clock.now };
-    try { req.json = JSON.parse(init.body); } catch (e) {}
+    try { req.json = JSON.parse(init.body); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
     app.requests.push(req);
     await new Promise(done => clock.add(done, pc.latency));
     if (!pc.up) throw new TypeError('Load failed');
@@ -521,7 +521,7 @@ export async function launch(opt = {}) {
     innerWidth: opt.width || 390, innerHeight: opt.height || 844, devicePixelRatio: 3, isSecureContext: https,
     location: { protocol: https ? 'https:' : 'http:', host: 'pc.test:8765', hostname: 'pc.test', pathname: '/', search: '', hash: opt.hash || '', reload() { app.reloaded = true; } },
     history: { state: null, replaceState: (s, t, url) => { g.location.hash = /#/.test(url) ? url.replace(/^[^#]*/, '') : ''; }, pushState() {}, back() {} },
-    console: { log() {}, info() {}, debug() {}, warn: (...a) => app.warnings.push(a), error: (...a) => app.warnings.push(a) },
+    console: { log() {}, info() {}, debug() {}, warn: (...a) => app.warnings.push(a), error: (...a) => app.errors.push(new Error('console.error: ' + a.join(' '))) },
     performance: { now: () => clock.now },
     setTimeout: (fn, ms, ...a) => clock.add(() => fn(...a), ms), clearTimeout: id => clock.drop(id),
     setInterval: (fn, ms, ...a) => clock.add(() => fn(...a), ms, { every: ms }), clearInterval: id => clock.drop(id),

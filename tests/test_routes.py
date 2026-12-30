@@ -32,7 +32,13 @@ SECRET = "C:\\Users\\owner\\Taxes 2026 - Word"  # what must never show up in the
 # Every route with a body that is right for it
 BODIES = {"/pc/clipboard/get": {}, "/pc/clipboard/set": {"text": "hi", "paste": True, "enter": True}, "/pc/windows": {},
           "/pc/window": {"id": 7}, "/pc/front-rect": {"mon": 0}, "/pc/power": {"do": "lock"},
-          "/pc/screenshot": {"mon": 0}, "/pc/upload": None, "/pc/open-folder": {}}
+          "/pc/screenshot": {"mon": 0}, "/pc/upload": None, "/pc/open-folder": {},
+          # with no Overarch 2.0.0 here (asyncSetUp); with one: test_taste.py
+          **{"/pc/taste/" + name: {"id": "t261230-abc123", **more} for name, more in (
+              ("board", {}), ("undo", {"n": 1}), ("done", {}), ("remove", {"n": 1}), ("judge", {"item": "1", "verdict": "yes"}),
+              ("say", {"about": "", "words": "hi"}), ("picture", {"item": "1", "small": True}))},
+          "/pc/taste/state": {}, "/pc/taste/boards": {}}
+WATCHING = {"/pc/screenshot", *("/pc/taste/" + r for r in ("state", "boards", "board", "picture"))}  # --view-only may see it
 
 
 class Refuses:
@@ -91,8 +97,10 @@ class Routes(unittest.IsolatedAsyncioTestCase):
                                                 "active": True, "min": False}]),
                              ("bring_forward", True), ("front_rect", {"x": 0.1, "y": 0.0, "w": 0.5, "h": 1.0}),
                              ("power_check", None), ("power", None), ("open_folder", None),
+                             ("can_be_marked", True),  # the real one: test_pc_tools
                              ("front_app", {"app": "studio", "name": "Roblox Studio"})):
             self.stub(name, answer)
+        self.enter(mock.patch.object(S.taste, "OVERARCH", Path(temp.name) / "overarch"))
         self.enter(mock.patch.object(S, "user32", self.keys))
         self.enter(mock.patch.object(S, "desktop_locked", lambda: self.locked))
         self.enter(mock.patch.object(S, "keep_awake", lambda: None))
@@ -200,11 +208,13 @@ class WhoMay(Routes):
             self.assertEqual(r.status, 403)
         self.nothing_happened()
 
-    async def test_view_only_allows_nothing_but_the_screenshot(self):
+    async def test_view_only_allows_nothing_but_the_screenshot_and_looking_at_the_taste_boards(self):
         with mock.patch.object(S, "VIEW_ONLY", True):
             for path, (status, answer) in (await self.ask_all()).items():
                 if path == "/pc/screenshot":
                     self.assertEqual((status, answer[:4]), (200, b"\x89PNG"))
+                elif path in WATCHING:  # let in, and there is no Overarch here
+                    self.assertEqual((status, answer), (200, {"on": False}) if path.endswith("/state") else (404, {"error": "no_taste"}), path)
                 else:
                     self.assertEqual((status, answer), (403, {"error": "view_only"}), path)
             self.assertEqual((await self.ask("/pc/screenshot", {"mon": 0}, {"Cookie": None}))[0], 401)
@@ -249,7 +259,8 @@ class WhatComesIn(Routes):
 
     async def test_too_big(self):
         for path in [p for p in BODIES if p != "/pc/upload"]:
-            limit = S.TEXT_BODY if path == "/pc/clipboard/set" else S.PC_BODY
+            limit = {"/pc/clipboard/set": S.TEXT_BODY, "/pc/taste/say": S.TASTE_BODY}.get(path, S.PC_BODY)
+            S.PC_USED.clear()
             for data in (b" " * (limit + 1), self.slowly(b" " * 1024, limit // 1024 + 1)):  # said beforehand, and not
                 self.assertEqual(await self.ask(path, data=data), (413, {"error": "too_long"}), path)
         self.nothing_happened()

@@ -1,22 +1,4 @@
-"""PhoneRemote: watch and control this PC from a phone browser on the same Wi-Fi.
-
-Run:  python server.py            (random 8-digit PIN each start)
-      python server.py --pin 48210735 --port 8765
-      python server.py --window   (started by the PC window, see "the PC window's pipe" below)
-Then scan the QR code with your phone (it signs in by itself), or open the printed address and enter the PIN.
-
-What travels over the /ws connection (its address may say which screen to start on and which page it is: ?mon=1&page=...):
-  phone -> PC (JSON)   ack | ping | move rel down up click scroll | key combo text | monitor quality fps codec
-                       keyframe view | pause (the page is hidden: no pictures until it is back)
-  PC -> phone (JSON)   meta (screens and stream settings) | vconf (H.264 decoder setup) | cur (where the mouse
-                       pointer is and its shape; it is never drawn into the video) | pong | released (the PC let go
-                       of the button "b", or of all of them) | capture
-                       (the screen can't be read right now: locked, or a permission prompt is up) | front (the program
-                       in front changed)
-  PC -> phone (binary) one picture: 1 byte kind, 8 bytes saying which part of the screen it shows, then the image
-Everything that isn't part of the stream (clipboard, windows, files, screenshot, lock) is a POST to /pc/...; pc_tools.py
-does the work.
-"""
+'PhoneRemote:'
 import argparse
 import asyncio
 import atexit
@@ -54,16 +36,35 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import pc_tools
+import taste
 from pc_tools import PcError
 
 # Physical pixels everywhere, so capture and mouse coordinates agree on scaled (125%, 150%) displays.
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
-except Exception:
+except Exception as e:
+    print(f"[!] per-screen scaling isn't available ({type(e).__name__})", file=sys.stderr)
     ctypes.windll.user32.SetProcessDPIAware()
 
 NEEDS_SETUP = 3  # exit code: a library is missing. "Start PhoneRemote.bat" installs them and starts again.
 MISSING = []     # optional libraries that aren't installed (PhoneRemote still runs, with less)
+SAID = set()     # what say_once has printed in this run
+
+
+def say_once(text):
+    """Prints a line the first time only: for what can go wrong many times a second."""
+    if text not in SAID:
+        SAID.add(text)
+        print(text)
+
+
+def not_loaded(name, e):
+    """An optional library that can't be used: it isn't there, or it is and doesn't load."""
+    if isinstance(e, ModuleNotFoundError):
+        MISSING.append(name)
+    else:
+        print(f"[!] {name} couldn't be loaded ({type(e).__name__}: {e})")
+
 
 def _own_process(function, *args):
     """A kernel32 call about this process itself. True if Windows did it."""
@@ -171,7 +172,8 @@ class Pipe:
         while True:
             try:
                 got = os.read(self.source, 65536)
-            except OSError:
+            except OSError as e:
+                print(f"[!] the window can't be heard any more ({type(e).__name__})", file=sys.stderr)
                 got = b""
             if not got:
                 break
@@ -189,6 +191,7 @@ class Pipe:
             m = json.loads(line)
             do = m["do"]
         except (ValueError, KeyError, TypeError, RecursionError):
+            print("[window] a message couldn't be used")
             return
         if do == "stop":
             self.stop()
@@ -247,6 +250,7 @@ def cant_start(why, text, code=1):
     sys.exit(code)
 
 
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # else numpy reserves memory for one thread per processor
 try:
     import cv2
     import mss
@@ -261,22 +265,19 @@ try:
     import dxcam
 except Exception as e:
     dxcam = None
-    if isinstance(e, ModuleNotFoundError):
-        MISSING.append("dxcam")
+    not_loaded("dxcam", e)
 try:
     import av
 except Exception as e:
     av = None
-    if isinstance(e, ModuleNotFoundError):
-        MISSING.append("av")
+    not_loaded("av", e)
 try:
     import soundcard
     # After the import, or soundcard's own "always show" rule would sit in front of this one.
     warnings.filterwarnings("ignore", module="soundcard")
 except Exception as e:
     soundcard = None
-    if isinstance(e, ModuleNotFoundError):
-        MISSING.append("soundcard")
+    not_loaded("soundcard", e)
 from importlib.util import find_spec
 if find_spec("qrcode") is None:  # only needed for the QR code in the window; without it the address is still printed
     MISSING.append("qrcode")
@@ -285,20 +286,19 @@ ctypes.windll.winmm.timeBeginPeriod(1)  # 1 ms sleeps, so 60 fps pacing isn't st
 
 
 def no_throttling():
-    """Windows 11 ignores timeBeginPeriod for a program whose window is covered or minimized, which this one's always is:
-    a 4 ms sleep then took 8 to 48 ms on a busy PC. This opts out of that and of the power-saving clock speed."""
+    """Windows 11 ignores timeBeginPeriod for a program whose window is covered or minimized, which this one's always is.
+    This opts out of that and of the power-saving clock speed."""
     # PROCESS_POWER_THROTTLING_STATE: version 1, control IGNORE_TIMER_RESOLUTION | EXECUTION_SPEED, both off
     state = (wt.ULONG * 3)(1, 4 | 1, 0)
     return _own_process("SetProcessInformation", 4, ctypes.byref(state), ctypes.sizeof(state))
 
 
 no_throttling()
-cv2.setNumThreads(4)  # with every core, shrinking a frame burns 3x the CPU spinning, to save 2 ms
+cv2.setNumThreads(4)  # more threads only spin
 
 HERE = Path(__file__).resolve().parent
 SESSION_HOURS = 12
-# name: (max frame width, JPEG quality, H.264 megabits per second). An upright phone gets the full width as well, though it
-# can't show all of it: a size of its own would mean another encoder at every turn (finding 117, left out on purpose).
+# name: (max frame width, JPEG quality, H.264 megabits per second)
 QUALITY = {"low": (960, 50, 4), "med": (1280, 65, 8), "high": (1920, 80, 16), "max": (3840, 88, 30)}
 # Binary video messages start with one byte saying what follows, then four 16-bit numbers (big-endian): the left,
 # top, right and bottom of the part of the screen the picture shows, where 0 is one edge and 65535 the other.
@@ -571,11 +571,13 @@ def combo(names):
         elif len(n) == 1 and ord(n) < 0x10000:
             found = user32.VkKeyScanW(n)
             if found == -1 or found >> 8 & ~1:  # not on this keyboard, or only with Ctrl or Alt
+                say_once("[!] a phone asked for a sign that this PC's keyboard has no key for: nothing was pressed")
                 return
             if found >> 8 & 1 and "shift" not in keys:
                 keys.append("shift")
             keys.append(found & 0xFF)
         else:
+            say_once("[!] a phone asked for a key this PC doesn't know: nothing was pressed")
             return
     with KEYS_LOCK:  # pasting does this in a thread: no scroll with Ctrl may begin in between
         end_scrolls()
@@ -585,8 +587,7 @@ def combo(names):
 
 
 def type_text(text):
-    """Types text as Unicode key events, about 64 characters to a SendInput call (one call per character made a
-    pasted sentence cost hundreds of calls)."""
+    """Types text as Unicode key events, about 64 characters to a SendInput call."""
     end_scrolls()
     events = []
     for ch in text:
@@ -759,8 +760,8 @@ def _dx_rebuild():
     DX_BUILT, DX_GEN = clock(), DX_GEN + 1
     try:
         _dx_factory().clean_up()
-    except Exception:
-        pass
+    except Exception as e:
+        say_once(f"[!] fast capture couldn't be reset ({type(e).__name__})")
     dxcam.Singleton._instances.pop(dxcam.DXFactory, None)
     dxcam.DXFactory._camera_instances.clear()
     setattr(dxcam, "__factory", dxcam.DXFactory())
@@ -807,8 +808,8 @@ class Screen:
             try:
                 if cam is not None:
                     cam.release()
-            except Exception:
-                pass
+            except Exception as e:
+                say_once(f"[!] fast capture couldn't be closed ({type(e).__name__})")
 
     def _camera_grab(self):
         global DX_GOOD
@@ -819,7 +820,8 @@ class Screen:
                 return None
             try:
                 self.open_camera()
-            except Exception:
+            except Exception as e:
+                say_once(f"[!] fast capture isn't available ({type(e).__name__}); using the slower one meanwhile")
                 self.retry_at = clock() + (3 if DX_FAILS < 20 else 30)  # a PC where it never works: ask less often
                 return None
         try:
@@ -832,12 +834,13 @@ class Screen:
                 return None  # nothing new, or only the pointer moved (see _update_frame_no_pointer)
             self.dup = dup
             return frame
-        except Exception:  # lock screen, UAC prompt, monitor off: rebuild the camera in a few seconds
+        except Exception as e:  # lock screen, UAC prompt, monitor off: rebuild the camera in a few seconds
+            say_once(f"[!] fast capture isn't available ({type(e).__name__}); using the slower one meanwhile")
             try:
                 with DX_LOCK:
                     self.cam.release()
-            except Exception:
-                pass
+            except Exception as e:
+                say_once(f"[!] fast capture couldn't be closed ({type(e).__name__})")
             self.cam, self.retry_at = None, clock() + 3
             return None
 
@@ -1170,8 +1173,8 @@ def sps_no_reorder(sps):
         if (now["reorder"], now["buffered"], now["refs"]) == (0, was["refs"], was["refs"]) \
                 and now["bits"][:kept] == was["bits"][:kept]:
             return new
-    except (ValueError, KeyError, OverflowError):
-        pass
+    except (ValueError, KeyError, OverflowError) as e:
+        say_once(f"[!] the video's header couldn't be rewritten ({type(e).__name__}); Safari may hold a picture back")
     return sps
 
 
@@ -1216,10 +1219,10 @@ class H264:
 
     def encode(self, img, head, key=False):
         """BGRA image -> (binary message or None, decoder config dict or None). `head` goes after the kind byte.
-        An encoder that hands pictures out late (h264_amf, on a busy PC) may give none this time and two the next: the
+        An encoder that hands pictures out late (h264_amf) may give none this time and two the next: the
         ones after the first are in `more` then, in order. Each is a message of its own: a phone's decoder takes one
         message for one picture."""
-        # The picture's own memory, not a copy: copying took longer than encoding. Nobody writes to a picture once it's made.
+        # The picture's own memory, not a copy. Nobody writes to a picture once it's made.
         vf = av.VideoFrame.from_numpy_buffer(img, "bgra")
         if self.cc.pix_fmt != "bgra":
             vf = vf.reformat(format=self.cc.pix_fmt)
@@ -1361,8 +1364,7 @@ KNOWN_IPS = set()  # devices that have signed in this run: a stranger's guessing
 MIN_PIN, MAX_PIN = 6, 256
 LOGINS_IN_FLIGHT = set()  # ips whose sign-in request is still being read
 # The session cookie's name; main() adds the port and the scheme. Browsers keep one set of cookies for all ports of an
-# address, so two copies of PhoneRemote on this PC signed each other's phones out. And an HTTPS cookie can't be replaced
-# from a plain HTTP page: after a run with HTTPS, --http would have been impossible to sign in to.
+# address, and a plain HTTP page can't replace an HTTPS cookie.
 COOKIE = "sid"
 
 
@@ -1416,7 +1418,7 @@ async def security_headers(req, resp):
     but this PC, and a page opened from here never tells another site where it came from."""
     socket = f" {'wss' if req.secure else 'ws'}://{req.host}" if allowed_host(req) else ""
     resp.headers["Content-Security-Policy"] = (
-        f"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self'; "
+        f"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; "
         f"connect-src 'self'{socket}; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["X-Frame-Options"] = "DENY"
@@ -1437,7 +1439,8 @@ async def index(req):
     return page_file(req, "index.html")
 
 
-PUBLIC_FILES = {"app.css", "look.js", "icons.js", "icons-phone.js", "motion.js", "app.js", "extras.js", "manifest.json",
+PUBLIC_FILES = {"app.css", "look.js", "icons.js", "icons-phone.js", "motion.js", "app.js", "extras.js",
+                "taste.js", "taste.css", "manifest.json",
                 "icon-180-2.png", "icon-192-2.png", "icon-512-2.png", "icon-1024-2.png",  # for Add to Home Screen
                 "awake.mp4"}  # the page loops it, muted, to keep the phone's screen on
 # The phone keeps these for a day, and a home screen for good: a new picture needs a new name
@@ -1468,7 +1471,7 @@ def _short_int(digits):
 async def read_json(req, limit):
     """The request's JSON. ValueError when it is none, OverflowError when it is over `limit` bytes.
     Python takes seconds to read a number of a million digits, and nothing else here runs meanwhile: a stranger could
-    have frozen the stream with one sign-in request."""
+    freeze the stream with one sign-in request."""
     data = bytearray()
     async for chunk in req.content.iter_any():
         data += chunk
@@ -1480,6 +1483,8 @@ async def read_json(req, limit):
         raise ValueError("nested too deep") from None
 
 
+# What a phone's request raises when it is no JSON, broken off, or put together wrongly
+BROKEN_BODY = (ValueError, ConnectionError, web.RequestPayloadError)
 KEY_FAIL_SAID = [0.0]  # when a wrong sign-in key was last reported in the window
 
 
@@ -1495,9 +1500,13 @@ async def login(req):
     LOGINS_IN_FLIGHT.add(ip)
     try:
         body = await asyncio.wait_for(read_json(req, 4096), 3)
+        if type(body) is not dict or not ("key" in body or "pin" in body):
+            raise ValueError("neither a PIN nor a key")
         by_key = "key" in body  # one guess a request: the QR code's key if the phone sent one, otherwise the PIN
         given, secret = (str(body["key"]), KEY) if by_key else (str(body["pin"]), PIN)
-    except Exception:  # it came too slowly or broken: nothing was guessed, so it is no wrong PIN either
+    except Exception as e:  # nothing was guessed, so it is no wrong PIN either
+        if not isinstance(e, (*BROKEN_BODY, asyncio.TimeoutError, OverflowError)):  # not the phone's doing
+            logging.getLogger("aiohttp.server").error("sign-in", exc_info=True)
         return web.json_response({"error": "unreadable"}, status=400)
     finally:
         LOGINS_IN_FLIGHT.discard(ip)
@@ -2316,8 +2325,8 @@ async def stream(ws, c):
             if screen is not c.screen:  # the phone switched monitors meanwhile (and set c.force)
                 continue
             c.rect = rect
-            # The settings go out even while the picture stands still (nothing is sent just to fill a silence any more:
-            # the phone's ping every 2 s and its answer are the heartbeat).
+            # The settings go out even while the picture stands still (the phone's ping every
+            # 2 s and its answer are the heartbeat).
             new_meta = {"t": "meta", "mon": c.monitor, "count": len(SCREENS), "w": rect["width"], "h": rect["height"],
                         "mons": [{"w": s.rect["width"], "h": s.rect["height"]} for s in SCREENS],
                         "q": c.quality, "lv": c.level, "fps": c.fps, "audio": soundcard is not None, "codec": c.codec,
@@ -2381,11 +2390,12 @@ async def hang_up(ws, transport, code, message, linger=0):
     `linger`: seconds for the goodbye to get out. Cutting the connection takes back what is still on its way."""
     try:
         await asyncio.wait_for(ws.close(code=code, message=message, drain=False), 2)
-    except Exception:
+    except (asyncio.TimeoutError, ConnectionError):
         pass
-    if transport is not None:
-        await asyncio.sleep(linger)
-        transport.abort()
+    finally:  # whatever went wrong with the goodbye: a phone that was signed out keeps no connection
+        if transport is not None:
+            await asyncio.sleep(linger)
+            transport.abort()
 
 
 PAGE_ID = re.compile(r"[A-Za-z0-9_-]{16,40}")
@@ -2415,16 +2425,18 @@ async def ws_handler(req):
             background(hang_up(old.ws, old.transport, 4000, b"replaced"))
     keep_awake()
     c.transport = req.transport
-    tasks = c.tasks = [background(stream(ws, c)), background(cursor_feed(ws, c)), background(held_watch(ws, c))]
+    tasks = c.tasks = [asyncio.create_task(work(ws, c)) for work in (stream, cursor_feed, held_watch)]
 
     def ended(task):
         # The video or the pointer task stopped by itself. The phone's pings would still be answered, so it would
         # sit on a frozen picture: drop the connection, and the phone reconnects.
-        if task.cancelled() or ws.closed:
+        if task.cancelled():
             return
         e = task.exception()
         if e is not None and not isinstance(e, ConnectionError):
             print(f"[!] the stream to {req.remote} stopped ({e!r}); the phone will reconnect")
+        if ws.closed:
+            return
         background(ws.close(code=1011, message=b"stream stopped"))
 
     for task in tasks:
@@ -2448,6 +2460,7 @@ async def ws_handler(req):
                 if c.screen is not shown:
                     c.bring_pointer()
             except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
+                logging.getLogger("aiohttp.server").error("phone message", exc_info=True)
                 continue
             if reply:  # not awaited: a backed-up connection mustn't hold up the next message (it may be a button's "up")
                 background(ws.send_json(reply))
@@ -2468,10 +2481,16 @@ OPEN_SOCKETS = {}  # socket -> session; closed at shutdown or sign-out, so a pho
 
 
 def background(coro):
-    """A task whose failure (usually the phone dropping mid-send) is expected and needn't be reported."""
+    """A task that nobody waits for. A phone dropping in the middle of a send is expected; other failures are reported."""
     task = asyncio.create_task(coro)
-    task.add_done_callback(lambda t: t.cancelled() or t.exception())
+    task.add_done_callback(report_failure)
     return task
+
+
+def report_failure(task):
+    e = None if task.cancelled() else task.exception()
+    if e is not None and not isinstance(e, ConnectionError):
+        logging.getLogger("aiohttp.server").error("in the background", exc_info=e)
 
 
 def keep_awake():
@@ -2481,8 +2500,8 @@ def keep_awake():
     on = any(c.running.is_set() for c in CLIENTS)
     if on != AWAKE[0]:
         AWAKE[0] = on
-        # And ahead of whatever else keeps the processor busy (a render, a game): at normal priority one picture in 20
-        # came 20 ms late or more on such a PC. ABOVE_NORMAL_PRIORITY_CLASS, or NORMAL while nobody watches.
+        # And ahead of whatever else keeps the processor busy (a render, a game).
+        # ABOVE_NORMAL_PRIORITY_CLASS, or NORMAL while nobody watches.
         _own_process("SetPriorityClass", 0x8000 if on else 0x20)
         # ES_CONTINUOUS, with ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
         ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(0x80000003 if on else 0x80000000))
@@ -2563,16 +2582,19 @@ def record_audio(loop, push, stop):
 
     ole32 = ctypes.windll.ole32
     ole32.CoInitializeEx(None, 0)  # COM for this thread (dxcam leaves the main thread single-threaded)
-    good = time.monotonic()  # until when recording worked
+    good, said = time.monotonic(), False  # until when recording worked; whether its failure was reported
     try:
         while not stop.is_set():
             opened = []
             try:
                 if not _record_speaker(hand_over, stop, opened):
                     return
-                good = time.monotonic()
+                good, said = time.monotonic(), False
             except Exception as e:
                 now = time.monotonic()
+                if not said:
+                    said = True
+                    print(f"[!] the PC's sound can't be recorded ({type(e).__name__}); trying again")
                 if opened and now - opened[0] > 2:  # one that opens and fails at once doesn't count as working
                     good = now
                 if now - good > AUDIO_RETRY:
@@ -2594,8 +2616,8 @@ def _watch_speaker(speaker_id, moved, done):
                 if soundcard.default_speaker().id != speaker_id:
                     moved.set()
                     return
-            except Exception:  # there is none for a moment
-                pass
+            except Exception as e:  # no speaker: look again
+                say_once(f"[!] couldn't look which speaker the PC uses ({type(e).__name__})")
     finally:
         ole32.CoUninitialize()
 
@@ -2747,7 +2769,8 @@ def pc_route(path, watching=False, counted=True):
                 pc_admit(req, watching, counted)
                 answer = await work(req)
             except PcError as e:
-                return web.json_response({"error": e.code}, status=e.status)
+                text = getattr(e, "text", "")  # a sentence of the taste store's, for the phone only
+                return web.json_response({"error": e.code, **({"text": text} if text else {})}, status=e.status)
             except ConnectionError:  # the phone left before it had its answer
                 raise
             except Exception as e:
@@ -2767,7 +2790,7 @@ async def pc_body(req, limit=PC_BODY):
         raise PcError("too_long", 413) from None
     except asyncio.TimeoutError:
         raise PcError("stalled", 408) from None
-    except Exception:  # not JSON, or the phone went away in the middle
+    except BROKEN_BODY:
         raise PcError("bad_request", 400) from None
     if type(body) is not dict:
         raise PcError("bad_request", 400)
@@ -2886,11 +2909,13 @@ async def pc_screenshot(req):
 
 
 UPLOADING = {}  # task of an upload under way -> session
+TASTE_SENDING = {}  # task of a taste picture on its way -> session
 
 
 def stop_uploads(ended):
-    """The uploads of these sessions end now, also one that has gone quiet and would otherwise wait for its next piece."""
-    for task, sid in list(UPLOADING.items()):
+    """The uploads of these sessions end now, also one that has gone quiet and would otherwise wait for its next piece. So do
+    the taste pictures on their way to them."""
+    for task, sid in [*UPLOADING.items(), *TASTE_SENDING.items()]:
         if sid in ended:
             task.cancel()  # save_upload then removes what there is of the file
 
@@ -2928,6 +2953,77 @@ async def pc_open_folder(req):
     return {"ok": True}
 
 
+TASTE_POOL = ThreadPoolExecutor(2, "taste")  # the store may be busy for seconds: the clipboard and the rest don't wait for it
+TASTE_BODY = 32 * 1024      # bytes of JSON with 2000 characters of any kind in it
+TASTE_ANSWERS = ThreadPoolExecutor(2, "taste-answers")  # while an answer waits for the store, looking goes on
+TASTE_PICTURES = 4          # sent to one phone at the same time
+TASTE_PICTURES_ALL = 12     # and to all of them together
+TASTE_STALL = 15            # seconds a phone may take nothing of a picture; then its place is free again
+
+
+def in_taste_thread(fn, *args, pool=TASTE_POOL):
+    return asyncio.get_running_loop().run_in_executor(pool, fn, *args)
+
+
+def taste_route(name, work, watching=False, limit=PC_BODY):
+    @pc_route("/pc/taste/" + name, watching=watching)
+    async def answer(req):
+        return await in_taste_thread(work, await pc_body(req, limit), pool=TASTE_POOL if watching else TASTE_ANSWERS)
+
+
+taste_route("state", taste.state, watching=True)  # --view-only may look, and answers nothing
+taste_route("boards", taste.boards, watching=True)
+taste_route("board", taste.board, watching=True)
+taste_route("judge", taste.judge)
+taste_route("say", taste.say, limit=TASTE_BODY)
+taste_route("remove", taste.remove)
+taste_route("undo", taste.undo)
+taste_route("done", taste.done)
+
+
+@pc_route("/pc/taste/picture", watching=True, counted=False)  # a board has up to 24 small ones; this many at once is the limit
+async def pc_taste_picture(req):
+    body = await pc_body(req)
+    task, sid = asyncio.current_task(), session_id(req)
+    if len(TASTE_SENDING) >= TASTE_PICTURES_ALL or list(TASTE_SENDING.values()).count(sid) >= TASTE_PICTURES:
+        raise PcError("busy", 429)
+    TASTE_SENDING[task] = sid
+    file = resp = None
+    try:
+        path, kind = await in_taste_thread(taste.picture, body)
+        file = await in_taste_thread(open, path, "rb")
+        resp = web.StreamResponse(headers={"Content-Type": kind})
+        resp.content_length = left = os.fstat(file.fileno()).st_size
+        await resp.prepare(req)
+        try:
+            while piece := await in_taste_thread(file.read, 65536):  # in pieces, so the video's pictures get their turn
+                if not authed(req):  # signed out: it ends here, like everything else of that phone
+                    raise ConnectionResetError
+                left -= len(piece)
+                await asyncio.wait_for(resp.write(piece), TASTE_STALL)
+            if left:
+                raise EOFError  # the file changed under way: the phone would wait for the rest for ever
+            await asyncio.wait_for(resp.write_eof(), TASTE_STALL)
+        except Exception as e:  # it has begun, so an error can only be told by breaking off
+            if not isinstance(e, ConnectionError):
+                print(f"[!] /pc/taste/picture broke off ({type(e).__name__})")
+            if req.transport:
+                req.transport.abort()  # close() would first wait until the phone has taken what is already on its way
+        return resp
+    except asyncio.CancelledError:
+        if authed(req):
+            raise
+        if resp is None or not resp.prepared:
+            raise PcError("sign_in", 401) from None  # stop_uploads
+        if req.transport:
+            req.transport.abort()
+        return resp
+    finally:
+        TASTE_SENDING.pop(task, None)
+        if file:
+            file.close()
+
+
 async def watch_front():
     """Tells the phones which program is in front: once when they connect, and whenever it changes. The page puts that
     program's keys on top."""
@@ -2937,7 +3033,8 @@ async def watch_front():
             continue
         try:
             front = await in_pc_thread(pc_tools.front_app)
-        except Exception:  # it isn't worth more than another try
+        except Exception as e:
+            say_once(f"[!] couldn't tell which program is in front ({type(e).__name__})")
             continue
         for c in list(CLIENTS) if front else []:  # None: between two windows, or locked
             if c.running.is_set() and c.front != front:
@@ -2953,10 +3050,9 @@ async def watch_front():
 # isn't always that strict), and the authority's key is also encrypted for this user with DPAPI, so copying the
 # PhoneRemote folder never copies the key. server.pem isn't encrypted: every copy of PhoneRemote here reads the same file.
 #
-# Not in %LOCALAPPDATA%, where they were until version 1.1.1: Windows quietly gives everything that is started from an
-# app package (the Claude app, for one) a private copy of that folder. PhoneRemote then made a second authority there
-# with the same name, and a phone that trusted the one was warned about the other. The first normal start copies the
-# authority from the old place (it stays there too: rebuild/ reads it); a start from an app package never does (the_ca).
+# Never in %LOCALAPPDATA%: Windows gives a program started from an app package a private copy of it. The first normal
+# start copies an authority found there (it stays there too: rebuild/ reads it); a start from an app package never does
+# (the_ca).
 #
 # PHONEREMOTE_TEST_CERTS=<folder>: tests get an authority of their own, by another name, and never see the real one.
 _test_certs = os.environ.get("PHONEREMOTE_TEST_CERTS")
@@ -3136,7 +3232,7 @@ def redirected(folder):
         real = os.path.realpath(name, strict=True)
     finally:
         os.close(handle)
-        with contextlib.suppress(OSError):  # a virus scanner may be looking at it; what was asked is known by now
+        with contextlib.suppress(PermissionError, FileNotFoundError):
             os.unlink(name)
     at, expected = (os.path.normcase(p) for p in (os.path.dirname(real), os.path.realpath(folder, strict=True)))
     return at != expected or "\\appdata\\local\\packages\\" in at + "\\"
@@ -3277,7 +3373,7 @@ def ca_is_new():
     """Did the authority have to be replaced in the last days? Then every phone needs the new one."""
     try:
         return time.time() - (CERT_DIR / REPLACED).stat().st_mtime < NEW_CA_DAYS * 86400
-    except OSError:
+    except FileNotFoundError:
         return False
 
 
@@ -3339,7 +3435,7 @@ def server_pem(ca, ca_key, ips):
 
     wanted = {ipaddress.ip_address(ip) for ip in ips} | {ipaddress.ip_address("127.0.0.1")}
     if pem_path.exists():
-        try:  # anything wrong with it (damaged, no addresses, another authority's) just means making a new one
+        try:
             data = pem_path.read_bytes()
             crt = x509.load_pem_x509_certificate(data)
             have = set(crt.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
@@ -3348,8 +3444,8 @@ def server_pem(ca, ca_key, ips):
             crt.verify_directly_issued_by(ca)
             if fresh and wanted <= have and same_key(crt, serialization.load_pem_private_key(data, None)):
                 return pem_path
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[*] the PC's certificate is made anew ({type(e).__name__})")
     key = ec.generate_private_key(ec.SECP256R1())
     sans = [x509.IPAddress(ip) for ip in sorted(wanted, key=str)] + [x509.DNSName("localhost")]
     crt = (x509.CertificateBuilder()
@@ -3419,7 +3515,7 @@ def network_name(ip):
                 for value in ("DhcpIPAddress", "IPAddress"):  # text, and a list of texts
                     try:
                         has = winreg.QueryValueEx(adapter, value)[0]
-                    except OSError:
+                    except FileNotFoundError:
                         continue
                     if ip == has or (isinstance(has, list) and ip in has):
                         adapters.add(guid.lower())
@@ -3610,7 +3706,8 @@ def wifi_ip():
     """The Wi-Fi adapter's address: the phone comes in over Wi-Fi even when the PC also has Ethernet."""
     try:
         out = subprocess.run(["ipconfig"], capture_output=True, text=True, timeout=5).stdout
-    except Exception:
+    except Exception as e:
+        say_once(f"[!] couldn't ask Windows for the Wi-Fi address ({type(e).__name__})")
         return None
     wireless = False
     for line in out.splitlines():
@@ -3633,7 +3730,8 @@ def other_ips(primary):
     """The PC's other usable IPv4 addresses, for PCs on more than one network."""
     try:
         ips = {info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)}
-    except OSError:
+    except OSError as e:
+        say_once(f"[!] couldn't look up the PC's other addresses ({type(e).__name__})")
         return []
     return sorted(ip for ip in ips if ip != primary
                   and not ipaddress.ip_address(ip).is_link_local and not ipaddress.ip_address(ip).is_loopback)
@@ -3672,8 +3770,8 @@ def print_address(ip, wrong, scheme, port):
         qr.add_data(f"{url}/#k={KEY}")  # after the #: the browser keeps that part to itself, the page hands it to /login
         qr.print_ascii(invert=True)
         scan = True
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[!] no QR code ({type(e).__name__})")
     if scan:
         print("  Scan the code with the phone's camera: it opens PhoneRemote and signs in. Or type it in:")
     print(f"  Open:  {url}")
@@ -3773,8 +3871,7 @@ class EvenLoop(asyncio.ProactorEventLoop):
 
     @staticmethod
     def _report(loop, what):
-        """A phone that drops its connection makes asyncio trip while closing it (Python 3.10 on Windows). Nothing is
-        wrong then, but it looked like a crash in the window."""
+        """A phone that drops its connection makes asyncio trip while closing it (Python 3.10 on Windows)."""
         if isinstance(what.get("exception"), ConnectionError) and "_call_connection_lost" in str(what.get("message")):
             return
         loop.default_exception_handler(what)
@@ -3784,8 +3881,8 @@ class EvenLoop(asyncio.ProactorEventLoop):
 
 
 class RequestErrors(logging.Handler):
-    """What aiohttp has to say about requests that went wrong: a traceback each, so that anyone on the Wi-Fi could have
-    pushed the PIN and the QR code out of the window. Here it is one line, now and then."""
+    """What aiohttp has to say about requests that went wrong: a traceback each would let anyone on the Wi-Fi push
+    the PIN and the QR code out of the window. So: one line, now and then."""
     EVERY = 60  # seconds
 
     def __init__(self):
@@ -3818,7 +3915,7 @@ def short_request_errors():
 
 def make_app():
     # Bodies are never unpacked: the page sends none that are compressed, and a few KB can hold gigabytes. aiohttp unpacks
-    # them on the event loop, before any check in here, which froze the stream for everyone.
+    # them on the event loop, before any check in here, which freezes the stream for everyone.
     app = web.Application(middlewares=[host_guard], handler_args={"auto_decompress": False})
     app.on_response_prepare.append(security_headers)
     app.add_routes([web.get("/", index), web.get("/api/check", check),

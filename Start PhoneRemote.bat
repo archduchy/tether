@@ -22,8 +22,7 @@ python -m venv %CLEAR% .venv || goto :fail
 goto :install
 
 :run
-rem No separate check of the libraries before every start (that loaded all of them twice): PhoneRemote itself
-rem stops with code 3 when one is missing, and only then are they installed.
+rem PhoneRemote itself stops with code 3 when a library is missing, and only then are they installed.
 set PHONEREMOTE_SETUP=1
 "%PY%" server.py %*
 set "CODE=%errorlevel%"

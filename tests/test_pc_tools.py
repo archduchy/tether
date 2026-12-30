@@ -1,12 +1,14 @@
 'Details left out.'
 import asyncio
 import ctypes
+import io
 import os
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -611,9 +613,6 @@ class Upload(unittest.IsolatedAsyncioTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    async def asyncSetUp(self):
-        asyncio.get_running_loop().slow_callback_duration = 30  # or asyncio reports every busy moment of the PC
-
     def tearDown(self):
         self.assertEqual(pc._uploading, 0)
 
@@ -650,6 +649,24 @@ class Upload(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(f.read(), b"[ZoneTransfer]\r\nZoneId=3\r\n")
 
     async def test_a_disk_that_cannot_be_marked(self):
+        real, opened = open, []
+
+        def no_marks(path, *args, **more):
+            opened.append(str(path))
+            return real(path, *args, **more)
+
+        def exfat(root, name, n, serial, longest, flags, kind, k):
+            flags._obj.value = 0x00020006
+            return 1
+
+        out = io.StringIO()
+        with mock.patch.object(pc.kernel32, "GetVolumeInformationW", exfat), mock.patch.object(pc, "open", no_marks, create=True), redirect_stdout(out):
+            self.assertEqual(await self.save(b"x"), {"name": "a.txt", "size": 1})
+        self.assertFalse([p for p in opened if p.endswith(":Zone.Identifier")])
+        self.assertIn("without Windows' \"from the internet\" mark", out.getvalue())
+        self.assertNotIn("a.txt", out.getvalue())
+
+    async def test_a_mark_that_fails_is_no_saved_file(self):
         real = open
 
         def no_streams(path, *args, **more):
@@ -658,7 +675,19 @@ class Upload(unittest.IsolatedAsyncioTestCase):
             return real(path, *args, **more)
 
         with mock.patch.object(pc, "open", no_streams, create=True):
-            self.assertEqual(await self.save(b"x"), {"name": "a.txt", "size": 1})
+            await self.fails("cannot_save", 500, self.save(b"x"))
+        with mock.patch.object(pc.kernel32, "GetVolumeInformationW", lambda *a: 0):  # it doesn't say what the drive can do
+            await self.fails("cannot_save", 500, self.save(b"x"))
+        self.assertEqual(self.files(), [])
+
+    async def test_a_piece_that_cannot_be_deleted_is_said(self):
+        out = io.StringIO()
+        with mock.patch.object(pc.Path, "unlink", side_effect=PermissionError(13, "in use")), \
+                mock.patch.object(pc.time, "sleep"), redirect_stdout(out):
+            await self.fails("cut_off", 400, self.save(b"abc", size=4))  # the phone hears the real reason
+        self.assertEqual(len(self.files()), 1)
+        self.assertIn("a piece of a file that wasn't saved is still there (PermissionError)", out.getvalue())
+        self.assertNotIn("a.txt", out.getvalue())
 
     async def test_never_overwrites(self):
         names = [(await self.save(b"%d" % i, name=n))["name"] for i, n in enumerate(("a.txt", "A.txt", "a.txt"))]
@@ -840,11 +869,7 @@ class RealReadOnly(unittest.TestCase):
 
     def test_front_rect(self):
         everywhere = {"left": -20000, "top": -20000, "width": 40000, "height": 40000}
-        try:
-            box = pc.front_rect(everywhere)
-        except pc.PcError as e:
-            self.assertTrue(e.code == "elsewhere")
-            return
+        box = pc.front_rect(everywhere)
         self.assertTrue(all(0 <= v <= 1 for v in box.values()) and box["w"] > 0)
 
 

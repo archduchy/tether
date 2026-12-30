@@ -5,12 +5,12 @@ const $ = id => document.getElementById(id);
 const root = document.documentElement;
 const cv = $('cv'), ctx = cv.getContext('2d', { alpha: false }), kb = $('kb');
 const mem = new Map();   // what was chosen on this visit: storage that is blocked or full must not undo it at a reconnect
-const load = k => { if (mem.has(k)) return mem.get(k); try { return localStorage.getItem(k); } catch (e) { return null; } };
-const store = (k, v) => { mem.set(k, String(v)); try { localStorage.setItem(k, v); } catch (e) {} };
+const load = k => { if (mem.has(k)) return mem.get(k); try { return localStorage.getItem(k); } catch (e) { console.warn('storage:', e); return null; } };
+const store = (k, v) => { mem.set(k, String(v)); try { localStorage.setItem(k, v); } catch (e) { console.warn('storage:', e); } };
 const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
 const FULL = { x: 0, y: 0, w: 1, h: 1 };   // the whole PC screen, as fractions of it
 
-let ws = null, chain = Promise.resolve();
+let ws = null, chain = Promise.resolve(), badPics = 0;   // badPics: pictures in a row that could not be shown
 let frame = null, frameRect = FULL, frameW = 16, frameH = 9;   // the newest picture and the part of the screen it shows
 let meta = { w: 1920, h: 1080, mon: 0, count: 1, q: load('quality') || 'auto', lv: '' };
 let bytesIn = 0, frames = 0, rtt = null;
@@ -33,13 +33,14 @@ function setScrollSpeed(v) { store('scrollSpeed', clamp(+v || 1, 0.25, 4)); scro
 function setScrollDir(v) { scrollDir = v === 'reverse' ? 'reverse' : 'natural'; store('scrollDir', scrollDir); updateBar(); }
 function setLockView(v) { lockView = !!v; store('lockView', lockView ? '1' : '0'); updateBar(); }
 // The look, before anything is drawn (the CSP allows no script in the page itself). Blue is the style sheet's own accent,
-// and what any other stored name means: this page had other colours once.
+// and what any other stored name means.
 const ACCENTS = ['violet', 'pink', 'ocean', 'slate'];
 function setAccent(a) { if (ACCENTS.includes(a)) root.dataset.accent = a; else delete root.dataset.accent; }
 function setTheme(light) { root.classList.toggle('light', light); }
 setAccent(load('accent')); setTheme(load('theme') === 'light');   // look.js has done the same before the first paint
 // motion.js opens and closes things. Without it (it failed to load) they are simply there and gone.
 const M = window.Motion || (() => {
+  console.warn('motion.js did not load');
   const on = n => { n.hidden = false; }, off = (n, to, end) => { n.hidden = true; if (end) end(); }, none = () => {};
   return { T: {}, quiet: false, isOn: n => !n.hidden, open: on, close: off, swap: (a, b) => { off(a); on(b); },
     show: (n, yes, f, dur, end) => (yes ? on(n) : n.hidden || off(n, f, end)), lens: none, pop: none, settle: none, covers: () => false };
@@ -49,7 +50,8 @@ setStill(load('still') === '1');
 
 // extras.js (Send, Windows, the keys of the program in front, the PC buttons) loads after this file and puts its own
 // functions in here. Without it these do nothing.
-const extras = { meta() {}, front() {}, sheet() {}, signedOut() {} };
+const extras = { meta() {}, front() {}, sheet() {}, signedOut() {} }, noFront = extras.front;
+addEventListener('load', () => { if (extras.front === noFront) console.warn('extras.js did not load'); });
 let front = null;   // the program in front on the PC, as it last said: {app, name}
 
 // ------------------------------------------------------------ sign-in
@@ -58,7 +60,7 @@ function takeKey() {
   // The QR code's address ends in #k=<key>. Browsers never send that part anywhere; it goes to /login once and is
   // taken out of the address bar and the history at once.
   const m = /[#&]k=([A-Za-z0-9_-]{16,64})/.exec(location.hash);
-  if (location.hash) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} }
+  if (location.hash) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { console.warn('address bar:', e); } }
   return m ? m[1] : '';
 }
 let qrKey = '';          // the QR code's key until the PC has answered it: it is no longer in the address bar
@@ -86,7 +88,7 @@ async function checkIn() {   // is this phone signed in already? If not, what do
 }
 async function askDigits() {   // the PC program may have been restarted with another kind of PIN
   pinDigits = 0;
-  try { pinKind((await (await fetch('api/check', { cache: 'no-store' })).json()).digits); } catch (e) {}
+  try { pinKind((await (await fetch('api/check', { cache: 'no-store' })).json()).digits); } catch (e) { console.warn('PIN kind:', e); }
 }
 function pinKind(digits) {
   pinDigits = digits || 0;
@@ -100,7 +102,7 @@ function showLogin(msg, keepPin) {
   napping = false; offlineSince = null; capture = '';
   letSleep(); stopAudio(); closeSheets(); stopRepeat(); forget(); extras.signedOut();   // sound stays chosen: the next sign-in brings it back
   if (document.activeElement === kb) kb.blur();
-  if (ws) { const s = ws; ws = null; resetDecoder(s); try { s.close(); } catch (e) {} }
+  if (ws) { const s = ws; ws = null; resetDecoder(s); s.close(); }
   // The PC's picture doesn't outlive the session, on screen or in memory: the next sign-in starts from the veil
   if (frame && frame.close) frame.close();
   frame = null; M.show($('veil'), true); draw();
@@ -124,15 +126,16 @@ async function doLogin(cred) {
     for (let left = cred.key ? 2 : 0; ; left--) {
       r = await fetch('login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cred) });
       if (r.ok) { unreached = false; return start(); }
-      j = await r.json().catch(() => ({}));
+      j = await r.json().catch(e => { console.warn('sign-in answer:', e); return {}; });
       // The PC never got to compare it (too busy, or it arrived broken). A PIN is still in its box; a QR key can't be
       // entered again, so it goes out again by itself, twice at most.
       unread = j.error === 'unreadable' || j.error === 'busy';
       if (!unread || left <= 0) break;
       await new Promise(done => setTimeout(done, 700));
     }
-    if (unread) return showLogin((j.error === 'busy' ? 'Busy, try again.' : "The PC didn't get that, try again.") +
+    if (unread || ![401, 403, 429].includes(r.status)) return showLogin((j.error === 'busy' ? 'Busy, try again.' : "The PC didn't get that, try again.") +
       (cred.key ? ' Scan the QR code, or enter the PIN.' : ''), true);
+    if (r.status === 403) return showLogin('The PC refused this page. Reload it.', true);
     if (!cred.key) shakePin();
     showLogin(r.status === 429 ? `Too many wrong tries. Wait ${j.wait || 60} s.`
       : cred.key ? 'That QR code is out of date. Scan the one on the PC now, or enter the PIN.' : 'Wrong PIN.');
@@ -201,7 +204,7 @@ function playAwakeVideo() {
     document.body.appendChild(awakeVideo);
   }
   if (awakeVideo.error) awakeVideo.load();   // it failed to load while the PC was away, and play() alone never tries again
-  if (awakeVideo.paused) awakeVideo.play().catch(() => {});   // not allowed before a tap: the next one retries
+  if (awakeVideo.paused) awakeVideo.play().catch(e => console.warn('keep awake:', e));   // not allowed before a tap: the next one retries
 }
 let napping = false;   // the PC has been away for minutes: the phone may switch its screen off until a tap or a connection
 function keepAwake(tap) {
@@ -221,14 +224,15 @@ function keepAwake(tap) {
       wakeLock = null;
       if (performance.now() - wakeLockGot > 1000) keepAwake();   // skipped while hidden; let go at once: wait for a tap
     });
-  }).catch(() => {   // before a tap this says nothing; refused on a tap, the video takes over until a lock comes
+  }).catch(e => {   // before a tap this says nothing; refused on a tap, the video takes over until a lock comes
+    console.warn('keep awake:', e);
     wakeLock = null;
     if (tap) { lockRefused = true; playAwakeVideo(); }
   });
 }
 function letSleep() {
   if (awakeVideo) awakeVideo.pause();
-  if (wakeLock && wakeLock !== 'asking') { const l = wakeLock; wakeLock = null; l.release().catch(() => {}); }
+  if (wakeLock && wakeLock !== 'asking') { const l = wakeLock; wakeLock = null; l.release().catch(e => console.warn('keep awake:', e)); }
 }
 // A tap is what the browser needs before it allows either, so every tap re-checks them (touchend counts, touchstart doesn't)
 document.addEventListener('touchend', keepAwake, { capture: true, passive: true });
@@ -342,8 +346,8 @@ function connect() {
   const sock = new WebSocket(wsUrl('/ws?page=' + pageId + (wantMon === null ? '' : '&mon=' + wantMon)));
   sock.binaryType = 'arraybuffer';
   ws = sock;
-  if (vdec && vdec.state !== 'closed') { try { vdec.close(); } catch (e) {} }
-  if (old) { try { old.close(); } catch (e) {} }   // one connection at a time: the old one would hold a stream (and a GPU encoder) on the PC
+  if (vdec && vdec.state !== 'closed') vdec.close();
+  if (old) old.close();   // one connection at a time: the old one would hold a stream (and a GPU encoder) on the PC
   vdec = null; vconf = ''; vPending = 0; vFed = 0; vErrors = 0; vNeedKey = true; vRects.clear();
   shownN = 0; chain = Promise.resolve();   // a JPEG that never finishes decoding must not hold up the new connection's
   capture = ''; metaSeen = false; unsure = false; fresh = false; oldSince = -1e9;
@@ -364,7 +368,7 @@ function connect() {
     if (document.hidden) raw({ t: 'pause', on: true });
     ping(); viewChanged();
     // A sound socket opened while the PC was away may hang for a long time: don't let it stand in for a working one
-    if (aws && aws.readyState !== 1) { const a = aws; aws = null; try { a.close(); } catch (e) {} }
+    if (aws && aws.readyState !== 1) { const a = aws; aws = null; a.close(); }
     if (wantSound && actx) startAudio();
     soundHint();
   };
@@ -374,7 +378,7 @@ function connect() {
     if (unsure && lastData - backAt > 1000) proven();
     if (typeof e.data === 'string') {
       let m;
-      try { m = JSON.parse(e.data); } catch (err) { return; }
+      try { m = JSON.parse(e.data); } catch (err) { console.warn('bad message', err); return; }
       if (m.t === 'cur') onCursor(m);
       else if (m.t === 'pong') { if (m.n >= provenBy) proven(); const d = performance.now() - m.n; if (d >= 0 && d < 60000) rtt = rtt === null ? d : rtt * 0.7 + d * 0.3; }
       else if (m.t === 'meta') onMeta(m);
@@ -397,7 +401,14 @@ function connect() {
       try {
         const img = await decodeJpeg(blob);
         if (ws === sock) showFrame(img, img.width, img.height, rect, n); else if (img.close) img.close();
-      } catch (err) {}
+        badPics = 0;
+      } catch (err) {
+        console.warn('picture:', err);
+        if (++badPics === 3) {
+          if (fresh) notify('The picture could not be shown', 'error');
+          else { statusText = 'The picture could not be shown'; updateStatus(); }   // none yet: the veil says it
+        }
+      }
       if (sock.readyState === 1) sock.send(ACK);
     });
   };
@@ -445,7 +456,7 @@ function lost(sock, code) {   // the connection ended (or went silent): reconnec
   forget();
   // The sound socket only listens, so it would never notice a dead connection itself: drop it too, and the
   // reconnect starts it afresh.
-  if (aws) { const a = aws; aws = null; try { a.close(); } catch (e) {} }
+  if (aws) { const a = aws; aws = null; a.close(); }
   if (code === 4001) { showLogin('Signed out. Enter the PIN again.'); askDigits(); return; }
   setStatus('Disconnected. Reconnecting…');
   if (offlineSince === null) offlineSince = performance.now();
@@ -455,7 +466,7 @@ function lost(sock, code) {   // the connection ended (or went silent): reconnec
   retryTimer = setTimeout(() => { retryTimer = null; if (ws === sock) connect(); }, now ? 0 : retryDelay);
   if (!now) retryDelay = Math.min(retryDelay * 2, 10000);
 }
-function drop(sock) { lost(sock, 1006); try { sock.close(); } catch (e) {} }   // dead, but the browser hasn't noticed
+function drop(sock) { lost(sock, 1006); sock.close(); }   // dead, but the browser hasn't noticed
 // The heartbeat: a ping every 2 s, which the PC answers at once (that's also how the delay in Stats is measured).
 // While the picture stands still nothing else is sent, so silence for 6 s means a dead connection the phone hasn't
 // noticed yet (Wi-Fi dropped, walked out of range), which can otherwise take minutes to time out.
@@ -512,7 +523,7 @@ async function h264Supported() {
   catch (e) { return false; }
 }
 function resetDecoder(sock) {   // drop the decoder and return the credits of frames it will never show
-  if (vdec && vdec.state !== 'closed') { try { vdec.close(); } catch (e) {} }
+  if (vdec && vdec.state !== 'closed') vdec.close();
   vdec = null; vconf = ''; vFed = 0; vRects.clear();
   for (; vPending > 0; vPending--) if (sock.readyState === 1) sock.send(ACK);
 }
@@ -555,7 +566,7 @@ function configureDecoder(m, sock) {
     d.configure({ codec: m.codec, description: b64(m.desc), optimizeForLatency: true });
   } catch (err) {   // this browser can't take this stream at all
     console.warn('H.264 configure:', err);
-    try { d.close(); } catch (e) {}
+    if (d.state !== 'closed') d.close();
     if (settling()) { vNeedKey = true; setTimeout(() => { if (ws === sock && !vdec) restartDecoder(sock); }, 1000); return; }
     return fallBackToJpeg(false);
   }
@@ -669,10 +680,10 @@ const queued = new Set();    // chunks handed to the phone that haven't finished
 let audioOn = false;         // the sound engine should be running (it is parked while there is nothing to play)
 let wantSound = load('sound') === '1';
 const soundPlaying = () => !!actx && actx.state === 'running';
-function resumeSound() { try { Promise.resolve(actx.resume()).catch(() => {}); } catch (e) {} }   // may need a tap: the next one retries
+function resumeSound() { try { Promise.resolve(actx.resume()).catch(e => console.warn('sound:', e)); } catch (e) { console.warn('sound:', e); } }   // may need a tap: the next one retries
 function unlockSound() {   // must first run inside a tap, or iOS keeps the audio context muted
   if (!actx) {
-    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}   // iOS: play even on silent
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { console.warn('sound:', e); }   // iOS: play even on silent
     actx = new (window.AudioContext || window.webkitAudioContext)();
     // A call, Siri or another app stopped it. Once that is over it may stay stopped unless asked.
     actx.onstatechange = () => { if (audioOn && !soundPlaying()) resumeSound(); };
@@ -681,15 +692,15 @@ function unlockSound() {   // must first run inside a tap, or iOS keeps the audi
   resumeSound();   // even if it says it is running: a suspend() may still be on its way
 }
 function flushSound() {   // forget what is queued: played later, it would come on top of the new sound
-  for (const src of queued) { try { src.stop(); } catch (e) {} }
+  for (const src of queued) { try { src.stop(); } catch (e) { console.warn('sound:', e); } }
   queued.clear(); playAt = 0; fast = false;
 }
 function parkSound() {
   audioOn = false; flushSound();
   if (!actx) return;
   try {   // if sound is wanted again before this is done, the resume() may have come too early
-    Promise.resolve(actx.suspend()).catch(() => {}).then(() => { if (audioOn) resumeSound(); });
-  } catch (e) {}
+    Promise.resolve(actx.suspend()).catch(e => console.warn('sound:', e)).then(() => { if (audioOn) resumeSound(); });
+  } catch (e) { console.warn('sound:', e); }
 }
 function startAudio() {
   unlockSound();
@@ -957,6 +968,7 @@ function draw() {
       ctx.drawImage(frame, g.ox + r.x * g.pw, g.oy + r.y * g.ph, r.w * g.pw, r.h * g.ph);
       frameDrawn = true;
     } catch (e) {
+      console.warn('draw:', e);
       // This phone can decode H.264 but not draw it: JPEG then. A picture that did draw before was taken away while
       // the page was hidden (a new one is on its way), and one just after waking up gets a second chance.
       if (!frameDrawn && window.VideoFrame && frame instanceof VideoFrame) {
@@ -1046,7 +1058,7 @@ let accX = 0, accY = 0, scrX = 0, scrY = 0;
 const pts = e => Array.from(e.targetTouches, t => ({ x: t.clientX, y: t.clientY }));
 const mid = p => ({ x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 });
 const dist = p => Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
-const buzz = () => { try { navigator.vibrate && navigator.vibrate(25); } catch (e) {} };
+const buzz = () => { try { navigator.vibrate && navigator.vibrate(25); } catch (e) { console.warn('vibrate:', e); } };
 const holding = () => held || heldRight || heldMid;
 const isDown = b => (b === 'left' ? held : b === 'right' ? heldRight : heldMid);
 // A long press has worked: a ring around the fingertip, wide enough to be seen beside it. iPhones don't buzz for a page.
@@ -1146,8 +1158,8 @@ function flick(s, now) {
   if (now - s.lt < 80 && Math.hypot(s.vx, s.vy) > 1.2 * scrollSpeed) startMomentum(s.vx, s.vy);
 }
 
-// Trackpad speed: PC pixels per CSS pixel, for a finger going v CSS pixels a second. Quick fingers get what they
-// always had. Below 400 a second it eases down to under a third, about one PC pixel per CSS pixel, for small targets.
+// Trackpad speed: PC pixels per CSS pixel, for a finger going v CSS pixels a second. Quick fingers keep the full
+// speed. Below 400 a second it eases down to under a third, about one PC pixel per CSS pixel, for small targets.
 function gain(v) {
   const t = clamp((v - 40) / 360, 0, 1), ease = t * t * (3 - 2 * t);
   return Math.max(1, meta.w / Math.max(SW, 1) * 0.55) * (1 + Math.min(v / 1000, 2.5) * 0.9) * (0.3 + 0.7 * ease) * ptrSpeed;
@@ -1422,7 +1434,7 @@ function clickButton(el, b) {
     e.preventDefault();
     s.touched = performance.now();
     if (s.down) return;                // a second finger on the same button
-    try { el.setPointerCapture(e.pointerId); } catch (err) {}
+    try { el.setPointerCapture(e.pointerId); } catch (err) { console.warn('button:', err); }
     s.down = true; s.pid = e.pointerId; s.mode = ''; el.classList.add('down');
     if (isHeld()) { setHold(b, false); s.mode = 'released'; return; }   // it was held: this tap lets go
     if (tapWait.has(b)) {              // the second tap of a double tap: down, and it stays down
@@ -1582,7 +1594,7 @@ function setBox(v, caret = v.length) {
   kbWas = v;
   if (kb.value !== v) kb.value = v;
   // Only while it has the focus: some iPhones would give it the focus, and open the keyboard
-  if (document.activeElement === kb) { try { kb.setSelectionRange(caret, caret); } catch (e) {} }
+  if (document.activeElement === kb) { try { kb.setSelectionRange(caret, caret); } catch (e) { console.warn('caret:', e); } }
 }
 function resetKb() { setBox(PAD); }
 function commitBox() { if (composing) { composing = false; diffKb(); } }
@@ -1697,7 +1709,7 @@ for (const t of ['focusin', 'focusout']) $('view').addEventListener(t, e => {
 });
 function unpush() {   // iOS may leave the page pushed up a little after its keyboard has gone
   const vv = window.visualViewport;
-  if (vv && vv.offsetTop > 0 && !(vv.scale > 1.01) && !writing()) { try { scrollTo(0, 0); } catch (e) {} }
+  if (vv && vv.offsetTop > 0 && !(vv.scale > 1.01) && !writing()) { try { scrollTo(0, 0); } catch (e) { console.warn('scroll:', e); } }
 }
 function watchKeyboard() {
   // Android's back button puts the keyboard away but leaves the text box focused: when the page gets its height

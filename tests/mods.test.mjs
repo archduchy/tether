@@ -1,4 +1,4 @@
-// Version 1.4.0: Ctrl, Shift and Alt with taps, drags and scrolling; keys that stay on; holding the middle button; the
+// Ctrl, Shift and Alt with taps, drags and scrolling; keys that stay on; holding the middle button; the
 // ring of a long press; the F keys; pasting what was copied on the phone. The page as in touch.test.mjs: the picture is
 // 390 x 219 at the top of an upright phone, everything below it is trackpad.
 import test from 'node:test';

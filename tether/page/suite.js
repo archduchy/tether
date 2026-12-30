@@ -16,8 +16,14 @@ window.Suite = (() => {
 
   // ---- the app's Python side. An answer that never comes must not stop the page for good.
   const api = () => window.pywebview && window.pywebview.api;
-  async function callLong(name, ...a) { try { const f = api() && api()[name]; return f ? await f(...a) : null; } catch (e) { return null; } } // a file dialog, a copy
-  const call = (...a) => Promise.race([callLong(...a), wait(15000).then(() => null)]);
+  // null: it failed. The console says which call and why, once each, never with what was in it.
+  const warned = new Set(), warn = (what, why) => { const s = `Suite: ${what}: ${why}`; if (!warned.has(s)) { warned.add(s); console.warn(s); } };
+  const kind = (e) => (e && ['refused', 'failed', 'too long'].includes(e.message) ? e.message : (e && e.name) || 'failed'); // the window's own three words, else only the error's name
+  async function callLong(name, ...a) { // a file dialog, a copy
+    try { const f = api() && api()[name]; if (f) return await f(...a); warn(name, api() ? 'the app has no such function' : 'no Python side'); } catch (e) { warn(name, kind(e)); }
+    return null;
+  }
+  const call = (name, ...a) => new Promise((r) => { const t = setTimeout(() => { warn(name, 'no answer within 15 s'); r(null); }, 15000); callLong(name, ...a).then((v) => { clearTimeout(t); r(v); }); });
   function ready(run) { if (api() && api().win_state) run(); else addEventListener('pywebviewready', run, { once: true }); }
 
   // ---- icons and times
@@ -52,7 +58,7 @@ window.Suite = (() => {
     return { left: l, right: r, top: t, bottom: b };
   }
   const bar = (G) => { const m = (G.top + G.bottom) / 2, h = Math.min(10, G.height) / 2; return { left: G.left, right: G.right, top: m - h, bottom: m + h }; };
-  // from: the rect it opens out of (or, with back, goes into). Resolves when it is over.
+  // from: the rect it opens out of (or, with back, goes into). Resolves when it is over, or at once when the panel is hidden or taken away meanwhile.
   function outline(node, from, back) {
     const G = node.getBoundingClientRect(), was = moving.get(node), at = was && was.rim.getBoundingClientRect();
     if (was) was.stop();
@@ -67,8 +73,9 @@ window.Suite = (() => {
     const o = { duration: back ? T.exit : T.warp, easing: EASE, fill: 'both' };
     const anims = [node.animate([{ clipPath: clip(A) }, { clipPath: clip(B) }], o), rim.animate([box(A), box(B)], o)];
     return new Promise((done) => {
-      const stop = () => { if (moving.get(node) !== me) return; moving.delete(node); anims.forEach((a) => a.cancel()); rim.remove(); done(); };
+      const stop = () => { if (moving.get(node) !== me) return; moving.delete(node); eye.disconnect(); anims.forEach((a) => a.cancel()); rim.remove(); done(); };
       const me = { rim, stop }; moving.set(node, me);
+      const eye = new ResizeObserver(() => { if (!node.getClientRects().length) stop(); }); eye.observe(node); // asked before the frame is painted: no outline without its panel
       if (back) node.style.clipPath = clip(B); // stays shut until the caller takes it away
       anims[0].onfinish = stop;
     });
@@ -157,6 +164,7 @@ window.Suite = (() => {
   function menu(at, items, o = {}) {
     if (shutOn === at && performance.now() - shutAt < 400) { shutOn = null; return Promise.resolve(); } // the press that closed it
     if (open) open.close();
+    for (const n of document.querySelectorAll('.menu.leaving')) { outline(n, null); n.remove(); } // one that is still closing makes room at once
     const ctl = at instanceof Element, A = ctl ? at.getBoundingClientRect() : { left: at.x, right: at.x, top: at.y, bottom: at.y, width: 0, height: 0 };
     const m = el('div', 'menu'), kind = o.list ? ['listbox', 'option'] : ['menu', 'menuitem'], back = document.activeElement;
     m.tabIndex = -1; m.setAttribute('role', kind[0]); if (o.label) m.setAttribute('aria-label', o.label);
@@ -205,7 +213,7 @@ window.Suite = (() => {
       }
     }
     const away = (e) => { if (m.contains(e.target)) return; if (ctl && at.contains(e.target)) { shutOn = at; shutAt = performance.now(); } close(); };
-    const gone = (e) => { if (!m.contains(e.target)) close(); };
+    const gone = (e) => { if (!(e.target instanceof Node && m.contains(e.target))) close(); }; // the window itself is no node
     function close(v) {
       if (open !== me) return;
       open = null; removeEventListener('keydown', key, true); removeEventListener('pointerdown', away, true); removeEventListener('blur', gone); removeEventListener('resize', gone); removeEventListener('scroll', gone, true);
@@ -245,7 +253,7 @@ window.Suite = (() => {
     let typed = false, done; const end = new Promise((r) => { done = r; });
     if (o.title) { const h = el('div', 'chead'); h.append(el('h3', '', o.title), btn('Close', '', () => leave())); p.append(h); }
     const b = el('div', 'body'); b.append(...[].concat(o.body || [])); p.append(b); veil.append(p); body.append(veil);
-    const shade = (ms, dir) => (still() ? Promise.resolve() : veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: EASE, direction: dir, fill: 'both', pseudoElement: '::before' }).finished.catch(() => {}));
+    const shade = (ms, dir) => (still() ? Promise.resolve() : veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: EASE, direction: dir, fill: 'both', pseudoElement: '::before' }).finished.catch((e) => { if (e.name !== 'AbortError') warn('dialog shade', kind(e)); }));
     const me = { el: p, veil, body: b, done: end, close, leave };
     function close(v) {
       const k = stack.indexOf(me); if (k < 0) return;
@@ -342,6 +350,14 @@ window.Suite = (() => {
   const later = () => { frame(); setTimeout(frame, 90); }; // a switch that keeps the size sends no resize
   const fullscreen = async () => { await call('win_fullscreen'); later(); };
   const zoom = async () => { await call('win_zoom'); later(); };
+  async function shut() { // the app's last save and what the page remembers, 3 s and 1 s at most; then it closes, saved or not
+    const late = {}, within = (p, s) => Promise.race([p, wait(s * 1000).then(() => late)]); let bad = false;
+    const lost = (what, why) => { bad = true; warn(what, why); };
+    try { if (cfg.beforeClose && await within(cfg.beforeClose(), 3) === late) lost('beforeClose', 'not done within 3 s'); } catch (e) { lost('beforeClose', kind(e)); }
+    if (leaveAt) { const r = await within(keepNow(), 1); if (r === late) lost('win_keep', 'not done within 1 s'); else if (r.some((x) => !x || x.ok === false)) lost('win_keep', 'not saved'); }
+    if (bad) toast('Couldn\u2019t save before closing', { kind: 'error' });
+    call('win_close');
+  }
   function chrome() {
     const top = $('.chrome'), tb = $('.tbar'), NS = [['m', 'Minimize', 'M1.3 4h5.4'], ['z', 'Maximize', 'M2 2h3.2L2 5.2zM6 6H2.8L6 2.8z'], ['c', 'Close', 'M1.6 1.6l4.8 4.8M6.4 1.6L1.6 6.4']];
     full = el('button', 'iconbtn fsbtn'); full.type = 'button'; full.id = 'wfull'; full.tabIndex = -1; name(full, 'Full screen (F11)');
@@ -349,7 +365,7 @@ window.Suite = (() => {
     fi.children[0].setAttribute('class', 'ex'); fi.children[1].setAttribute('class', 'co'); full.append(fi); full.onclick = fullscreen;
     const lights = el('div', 'lights');
     for (const [c, t, d] of NS) { const b = el('button', c); b.type = 'button'; b.tabIndex = -1; b.id = { m: 'wmin', z: 'wzoom', c: 'wclose' }[c]; name(b, t); const s = icon([d], 8); s.removeAttribute('class'); if (c === 'z') s.firstChild.setAttribute('class', 'f'); b.append(s); lights.append(b); }
-    lights.children[0].onclick = () => call('win_min'); lights.children[1].onclick = (e) => (e.altKey ? fullscreen() : zoom()); lights.children[2].onclick = async () => { try { if (cfg.beforeClose) await Promise.race([cfg.beforeClose(), wait(3000)]); } catch (e) {} if (leaveAt) await Promise.race([keepNow(), wait(1000)]); call('win_close'); };
+    lights.children[0].onclick = () => call('win_min'); lights.children[1].onclick = (e) => (e.altKey ? fullscreen() : zoom()); lights.children[2].onclick = shut;
     tb.append(full, lights);
     let down = null; const free = (e) => !e.target.closest('button,a,input,select,textarea,label,.tabs,.seg,.pill,.lights');
     top.addEventListener('mousedown', (e) => { if (e.button === 0 && free(e)) down = [e.screenX, e.screenY]; });
@@ -392,13 +408,13 @@ window.Suite = (() => {
   // right-click in text. An app's own menu wins: it calls preventDefault() or has opened Suite.menu.
   const secret = (f) => f.type === 'password' || /one-time-code|password/.test(f.autocomplete || '') || f.dataset.secret !== undefined;
   function marked(f) { // keeps what is selected over the menu; returns what puts it back
-    if (f && f.value !== undefined) { let a = null, b = null; try { a = f.selectionStart; b = f.selectionEnd; } catch (e) {} return { some: a === null || a !== b, back: () => { f.focus({ preventScroll: true }); if (a !== null) f.setSelectionRange(a, b); } }; }
+    if (f && f.value !== undefined) { const a = f.selectionStart, b = f.selectionEnd; return { some: a === null || a !== b, back: () => { f.focus({ preventScroll: true }); if (a !== null) f.setSelectionRange(a, b); } }; }
     const s = getSelection(), rs = []; for (let i = 0; i < s.rangeCount; i++) rs.push(s.getRangeAt(i).cloneRange());
     return { some: !s.isCollapsed, back: () => { if (f) f.focus({ preventScroll: true }); s.removeAllRanges(); for (const x of rs) s.addRange(x); } };
   }
   function wordAt(f) { // the word at the caret, and what puts another one in its place (undo takes it back)
     let text, at, choose_; const s = getSelection();
-    if (f.value !== undefined) { text = f.value; try { at = f.selectionStart; } catch (e) {} choose_ = (a, b) => { f.focus({ preventScroll: true }); f.setSelectionRange(a, b); }; }
+    if (f.value !== undefined) { text = f.value; at = f.selectionStart; choose_ = (a, b) => { f.focus({ preventScroll: true }); f.setSelectionRange(a, b); }; }
     else { const n = s.anchorNode; if (!n || n.nodeType !== 3) return null; text = n.data; at = s.anchorOffset; choose_ = (a, b) => { f.focus({ preventScroll: true }); s.setBaseAndExtent(n, a, n, b); }; }
     if (at == null) return null; const own = /[\p{L}\p{M}'\u2019]/u; let a = at, b = at;
     while (a > 0 && own.test(text[a - 1])) a--; while (b < text.length && own.test(text[b])) b++;

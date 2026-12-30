@@ -41,4 +41,4 @@ try {
   }
 } finally { await br.close(); srv.close(); }
 console.log(fs.readdirSync(out).length, 'pictures in', out); console.log([...new Set(log)].join('\n') || 'nothing cut off, small, missing or blocked');
-process.exit(0);
+process.exit(log.length ? 1 : process.exitCode ?? 0);

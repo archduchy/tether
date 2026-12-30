@@ -18,5 +18,5 @@ def version(root: Path = ROOT) -> str:
     try:
         v = json.loads((root / "version.json").read_text(encoding="utf-8-sig"))["version"]
         return v if type(v) is str and re.fullmatch(r"\d{1,4}\.\d{1,4}\.\d{1,4}", v) else ""
-    except (OSError, ValueError, KeyError, TypeError):
+    except FileNotFoundError:
         return ""

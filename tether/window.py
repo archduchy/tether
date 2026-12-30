@@ -95,8 +95,9 @@ class Window(suitewin.Window):
                     p.write_text(p.read_text(encoding="utf-8", errors="replace")[-LOG_CAP // 2:], encoding="utf-8")
                 with open(p, "a", encoding="utf-8") as f:
                     f.write(line)
-            except OSError:
-                pass
+            except OSError as e:
+                if sys.stderr:
+                    sys.stderr.write(f"app.log couldn't be written ({type(e).__name__})\n{line}")
 
     def _read(self, name: str) -> dict:
         """Only a missing file is empty. OSError: it is there and can't be read just now, so nothing may be saved over it."""
@@ -255,8 +256,8 @@ class Window(suitewin.Window):
         self.forward()
         try:
             self.shell.do("state", 2)  # it has come forward by then, if Windows lets it
-        except ShellError:
-            pass
+        except ShellError as e:
+            self.log(f"the window didn't answer: {e}")
         if _u.GetForegroundWindow() != h and not (_u.GetWindowLongPtrW(h, -20) or 0) & 8:  # 8: always on top already
             for after in (-1, -2):  # on top, and at once no longer always on top
                 _u.SetWindowPos(h, after, 0, 0, 0, 0, 0x0013)  # no size, no move, no focus
@@ -265,14 +266,16 @@ class Window(suitewin.Window):
         """False when the page doesn't answer: then the window's own question is used."""
         try:
             return self.shell.js(f"!!(window.tether&&window.tether.askClose&&window.tether.askClose({json.dumps(names)}))", timeout=3) is True
-        except ShellError:
+        except ShellError as e:
+            self.log(f"the window didn't answer: {e}")
             return False
 
     def question(self, text: str) -> bool:
         try:
             return self.shell.do("ask", 86400, options={"type": "question", "title": NAME, "message": text,
                                  "buttons": ["Keep it on", "Turn off and close"], "defaultId": 0, "cancelId": 0, "noLink": True}) == 1
-        except ShellError:  # the window is gone, and with it what could be kept
+        except ShellError as e:  # no window: nothing to ask
+            self.log(f"the window didn't answer: {e}")
             return True
 
     # ---- window ------------------------------------------------------------------------------------------------------

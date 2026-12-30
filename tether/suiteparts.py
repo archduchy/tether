@@ -26,6 +26,7 @@ from pathlib import Path
 
 from . import suitewin
 
+_kind = suitewin.shellwin._kind
 QUIET = "--quiet-start"  # what Windows adds when it starts the app at sign-in: only the icon comes
 SIZES = range(80, 151, 10)
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -69,7 +70,7 @@ class Parts:
         self.quiet = bool(self.want.get("startup")) and QUIET in sys.argv
         self.tray, self.away, self.asking = bool(self.want.get("tray")), False, False
         self._spelling, self._own, self._ignored, self._lock = None, None, set(), threading.Lock()
-        self._dragging = threading.Lock()
+        self._dragging, self._said = threading.Lock(), set()
         on = lambda part, *names: names if self.want.get(part) else ()  # noqa: E731
         self.names = [*(on("text", "win_edit") or on("words", "win_edit")), *on("size", "win_size"), *on("keep", "win_keep", "win_kept"),
                       *on("words", "win_words", "win_spell", "win_word", "win_spelling"), *on("drag", "win_dragout"),
@@ -118,18 +119,27 @@ class Parts:
         w = self.win
         try:
             with suitewin._saving:
-                w._write(w.LOOK, {**w._read(w.LOOK), **new})
-            return True
+                if w._write(w.LOOK, {**w._read(w.LOOK), **new}) is not False:
+                    return True
+            w.log(f"{', '.join(new)} not saved in {w.LOOK}")
         except OSError as e:
-            w.log(f"{', '.join(new)} not saved, {w.LOOK} can't be read just now: {e!r}")
-            return False
+            w.log(f"{', '.join(new)} not saved in {w.LOOK}: {_kind(e)}")
+        return False
+
+    def _once(self, text: str) -> None:
+        """For what is asked again and again: one line in the log per run."""
+        if text not in self._said:
+            self._said.add(text)
+            self.win.log(text)
 
     def _own_thread(self, fn, *a) -> None:
         def run():
             try:
                 fn(*a)
-            except suitewin.shellwin.ShellError:
-                pass  # the window has gone meanwhile
+            except suitewin.shellwin.ShellError as e:
+                sh = self.win.shell
+                if not (sh.gone.is_set() or sh.leaving):  # else the window has gone meanwhile
+                    self.win.log(f"{getattr(fn, '__name__', 'part').strip('_')}: {e}")
             except Exception:
                 self.win.log(traceback.format_exc())
         threading.Thread(target=run, name=getattr(fn, "__name__", "part"), daemon=True).start()
@@ -181,10 +191,12 @@ class Parts:
         try:
             old = w._read("left.json")
             if old.get(name) != value:
-                w._write("left.json", {**{k: v for k, v in old.items() if self._fits(k, v)}, name: value})
+                if w._write("left.json", {**{k: v for k, v in old.items() if self._fits(k, v)}, name: value}) is False:
+                    w.log(f"{name} not kept")
+                    return {"ok": False}
             return {"ok": True}
         except OSError as e:
-            w.log(f"{name} not kept: {e!r}")
+            w.log(f"{name} not kept: {_kind(e)}")
             return {"ok": False}
 
     # ---- spelling
@@ -243,11 +255,12 @@ class Parts:
         else:
             try:
                 old = [x for x in self.win._read("words.json").get("words") or [] if str(x).lower() != w.lower()]
-                self.win._write("words.json", {"words": sorted(old + [w] if what == "add" else old, key=str.lower)})
-                ok = True
+                ok = self.win._write("words.json", {"words": sorted(old + [w] if what == "add" else old, key=str.lower)}) is not False
+                why = ""
             except OSError as e:
-                self.win.log(f"words.json: {e!r}")
-                ok = False
+                ok, why = False, f": {_kind(e)}"
+            if not ok:
+                self.win.log(f"words.json not saved{why}")
         self.new_words()
         return {"ok": ok}
 
@@ -264,7 +277,8 @@ class Parts:
             f = self.win.drag_file(i)
             real = Path(os.path.realpath(f)) if f else None
             if not real or not real.is_file() or not any(r in real.parents for r in roots):
-                self.win.log(f"not dragged out: {i[:80]!r}")
+                why = "the app knows no such file" if not f else "the file is gone" if not real.is_file() else "outside the app's folders"
+                self.win.log(f"not dragged out, {why}: {str(i)[:80]!r}")
                 return None
             out.append(str(real))
         return list(dict.fromkeys(out))
@@ -353,7 +367,10 @@ class Parts:
             self.win.save_place()
         except Exception:
             self.win.log(traceback.format_exc())
-        return self.win.shell.do("away") is True
+        if self.win.shell.do("away") is True:
+            return True
+        self.win.log("the window could not be put away: there is no icon beside the clock")
+        return False
 
     def stays(self) -> bool:
         """Asked at every closing. True: only put away. That is so for the X, Alt+F4 and the taskbar's Close, never for a
@@ -383,9 +400,10 @@ class Parts:
                 if there:
                     self.told = True
                     self._save(stay_told=True)
-            except suitewin.shellwin.ShellError:
+            except suitewin.shellwin.ShellError as e:
                 if self.win.shell.gone.is_set() or self.win.shell.leaving:
                     return
+                self.win.log(f"put away without the first question: {e}")
             finally:
                 self.asking = False
         self.hide()
@@ -417,14 +435,20 @@ class Parts:
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, at[0]) as k:
                 there = winreg.QueryValueEx(k, at[2])[0] == self._command()
-        except OSError:
+        except FileNotFoundError:
+            there = False  # no entry
+        except OSError as e:
             there = False
+            self._once(f"start with Windows can't be read: {_kind(e)}")
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, at[1]) as k:
                 state = winreg.QueryValueEx(k, at[2])[0]
                 blocked = there and isinstance(state, bytes) and bool(state) and state[0] % 2 == 1
-        except OSError:
+        except FileNotFoundError:
+            blocked = False  # never switched off there
+        except OSError as e:
             blocked = False
+            self._once(f"Task Manager's switch for the start can't be read: {_kind(e)}")
         return {"on": there and not blocked, "blocked": blocked}
 
     def _command(self) -> str:
@@ -440,10 +464,9 @@ class Parts:
                 else:
                     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, at[0], 0, winreg.KEY_SET_VALUE) as k:
                         winreg.DeleteValue(k, at[2])
-            except FileNotFoundError:
-                pass
             except OSError as e:
-                self.win.log(f"start with Windows: {e!r}")
+                if on or not isinstance(e, FileNotFoundError):  # switched off with no entry there: done already
+                    self.win.log(f"start with Windows not changed: {_kind(e)}")
         return self.startup()
 
     # ---- the hotkey
@@ -470,5 +493,7 @@ class Parts:
         if self.win.hidden:
             return bool(getattr(self.win, "check_full_screen", False))
         state = ctypes.c_int()
-        ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
+        hr = ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
+        if hr:
+            self._once(f"Windows didn't say whether a program fills the screen: {hr & 0xFFFFFFFF:#x}")
         return state.value in (2, 3, 4)  # busy, Direct3D full screen, presentation

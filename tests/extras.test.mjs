@@ -298,7 +298,7 @@ test('Keys follow the program in front', async () => {
   front(app, 'terminal', 'WezTerm'); assert.equal(app.$('#appName').textContent, 'WezTerm'); assert.ok(names().includes('Stop'));
   front(app, 'other', '<b>x</b>'); assert.equal(app.$('#appKeys').hidden, true); assert.equal(names().length, 0);
 });
-// The key names server.py can press; it leaves out the ones it doesn't know without a word
+// The key names server.py can press
 function pcKeys() {
   const py = fs.readFileSync(path.join(STATIC, '..', 'server.py'), 'utf8');
   const vk = new Set([...py.slice(py.indexOf('VK = {'), py.indexOf('EXTENDED =')).matchAll(/"(\w+)": 0x/g)].map(m => m[1]));
@@ -315,7 +315,7 @@ test('every key in the sets is one the PC knows', async () => {
   assert.ok(n > 150, 'they were found'); assert.deepEqual(bad, []);
 });
 const trackKeys = pcKeys();
-test('every key on a button of the page is one the PC knows', { todo: trackKeys('nexttrack') && trackKeys('prevtrack') ? false : 'server.py: VK has no nexttrack and prevtrack yet' }, async () => {
+test('every key on a button of the page is one the PC knows', async () => {
   const names = [...read('index.html').matchAll(/data-k="([^"]+)"/g)].flatMap(m => m[1].split('+'));
   assert.deepEqual(names.filter(k => !trackKeys(k)), []);
 });

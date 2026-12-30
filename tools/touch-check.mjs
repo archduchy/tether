@@ -1,5 +1,5 @@
-// Real fingers (touch events of a headless Chrome) on the phone page at iPhone sizes, against the stand-in PC: what
-// versions 1.4.0 and 1.5.0 added. Nothing is clicked or typed on this PC, and the clipboard is a stand-in too.
+// Real fingers (touch events of a headless Chrome) on the phone page at iPhone sizes, against the stand-in PC.
+// Nothing is clicked or typed on this PC, and the clipboard is a stand-in too.
 //   sh tools/lock-run.sh touch [iPhone|small|large|sideways]
 // It gives the lock back after 8 minutes whatever happens.
 import assert from 'node:assert/strict';
@@ -133,4 +133,4 @@ try {
   }
 } finally { await br.close(); srv.close(); }
 console.log(`${done} passed, ${failed.length} failed`);
-process.exit(failed.length ? 1 : 0);
+process.exit(failed.length ? 1 : process.exitCode ?? 0);

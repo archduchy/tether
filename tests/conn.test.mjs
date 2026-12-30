@@ -383,6 +383,34 @@ test('63: after the PC restarted with another PIN, the page asks how long it is'
   assert.equal(app.requests.filter(r => r.url === 'login').length, 0);
 });
 
+test('a PC that fails at the sign-in, or refuses the page, is no wrong PIN', async () => {
+  for (const [status, words] of [[500, "The PC didn't get that, try again."], [403, 'The PC refused this page. Reload it.']]) {
+    const app = await launch({ signedIn: false, routes: { login: { status, body: {} } } });
+    await app.type('#pin', '12345678'); await app.press('#loginBtn'); await app.run(50);
+    assert.equal(app.message, words);
+    assert.equal(app.$('#pin').value, '12345678');
+    assert.equal(app.$('#pin').classList.contains('shake'), false);
+  }
+});
+test('pictures that can not be shown are said, once, and the connection goes on', async () => {
+  for (const [before, said] of [[true, a => a.status], [false, a => a.veil || '']]) {   // with a picture up, and before the first one
+    const app = await launch({ pc: { auto: false }, h264: false });
+    if (before) { app.ws.show(); await app.run(20); }
+    assert.equal(app.veil === null, before);
+    app.jpeg.fails = true;
+    const n = app.sent('ack').length;
+    for (let i = 0; i < 2; i++) { app.ws.show(); await app.run(20); }
+    assert.doesNotMatch(said(app), /could not be shown/);
+    app.ws.show(); await app.run(20);
+    assert.match(said(app), /The picture could not be shown/);
+    assert.equal(app.sent('ack').length, n + 3);
+    assert.equal(app.warnings.filter(w => w[0] === 'picture:').length, 3);
+    app.jpeg.fails = false; app.ws.show(); await app.run(7000);
+    assert.equal(app.veil, null);
+    assert.equal(app.status, '');
+  }
+});
+
 test('6: a request the PC could not read is no wrong PIN', async () => {
   const app = await launch({ signedIn: false, routes: { login: { status: 400, body: { error: 'unreadable' } } } });
   await app.type('#pin', '12345678'); await app.press('#loginBtn'); await app.run(50);

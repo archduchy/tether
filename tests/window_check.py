@@ -63,8 +63,8 @@ BEFORE = winapi.processes()  # what ran before this test's window
 
 
 def family(pid: int) -> dict[int, str]:
-    """This test's own window program and its helpers: process -> file name. Windows gives the ids of ended programs out again,
-    so an older program may name one of ours as its parent (Roblox Studio did on 2026-12-28): what ran before isn't ours."""
+    """This test's own window program and its helpers: process -> file name. Windows reuses the ids of ended
+    programs, so what ran before isn't ours."""
     all_of, mine = {p: x for p, x in winapi.processes().items() if BEFORE.get(p) != x}, {pid}
     while True:
         more = {p for p, (_exe, parent) in all_of.items() if parent in mine} - mine
@@ -423,7 +423,7 @@ def switch(t):
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key + r"\Run") as k:
                 return {n: v for n, v, _ in (winreg.EnumValue(k, i) for i in range(winreg.QueryInfoKey(k)[1]))}
-        except OSError:
+        except FileNotFoundError:
             return {}
     try:
         t.on(phone=False)
@@ -454,7 +454,7 @@ def switch(t):
         for sub in (r"\Run", r"\Approved", ""):
             try:
                 winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key + sub)
-            except OSError:
+            except FileNotFoundError:
                 pass
 
 
@@ -473,9 +473,9 @@ def quiet(t):
     check("Quit ends it all", wait(t.ended_for_good, 15) and t.off_for_good(pids))
 
 
-AS_EVER = (asked, alone, stuck, crashed, lost, moved, secrets, calls, signout)  # the X ends the app, as before 1.5.0
+AS_EVER = (asked, alone, stuck, crashed, lost, moved, secrets, calls, signout)  # the X ends the app
 PARTS = {f.__name__: f for f in (*AS_EVER, put_away, ended, switch, quiet)}
-LOG = {"crashed": ["window: {'ev': 'page-gone'"], "lost": ["the window is gone", "window: its program had not ended after 1 s and was stopped"],
+LOG = {"stuck": ["the window didn't answer: The window did not answer (js)"], "crashed": ["window: {'ev': 'page-gone'"], "lost": ["the window is gone", "window: its program had not ended after 1 s and was stopped"],
        "secrets": ["made up for this check: (hidden)"]}  # what else the log may hold
 
 

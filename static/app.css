@@ -51,7 +51,7 @@ button { font:inherit; color:inherit; background:none; border:0; padding:0; marg
   touch-action:manipulation; }   /* quick repeated taps (Vol+, ⌫) mustn't double-tap-zoom the page */
 button:disabled { opacity:.45; }
 :is(button, a, input, textarea):focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
-:is(#loginBtn, .cap.on):focus-visible { outline-offset:2px; }   /* blue on blue could not be seen */
+:is(#loginBtn, .cap.on):focus-visible { outline-offset:2px; }   /* a ring outside: blue on blue can't be seen */
 :root.bym :is(button, a):focus-visible { outline:0; }   /* the last input was a finger or the mouse (app.js) */
 h1, h2, h3, p, ol, dl, dd { margin:0; padding:0; }
 [hidden] { display:none !important; }
@@ -218,6 +218,7 @@ h1, h2, h3, p, ol, dl, dd { margin:0; padding:0; }
 .rail #dock { left:auto; top:0; width:calc(58px + var(--sr)); flex-direction:column; justify-content:center; gap:2px;
   padding:calc(4px + var(--st)) calc(5px + var(--sr)) calc(4px + var(--sb)) 5px; box-shadow:inset 1px 0 0 var(--baredge); }
 .rail .tool { flex:1 1 0; width:100%; max-width:none; height:auto; min-height:44px; max-height:58px; border-radius:16px; font-size:10.5px; }
+.rail .tool span { padding:0; }   /* "Trackpad" needs the whole width */
 
 /* PC keys above the phone keyboard (in place of the dock while typing) */
 #strip { position:fixed; z-index:20; left:0; right:0; bottom:var(--kb); box-sizing:border-box; display:flex; gap:5px; overflow-x:auto; scrollbar-width:none;

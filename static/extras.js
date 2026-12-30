@@ -24,8 +24,9 @@
     elsewhere: 'No window in front on any screen', cannot_sleep: 'This PC cannot sleep', power_failed: 'Windows refused that',
     too_big: 'Larger than 2 GB', disk_full: "The PC's disk is full", cannot_save: 'The PC could not save the file',
     cannot_open: 'The PC could not open the folder', cut_off: 'The connection broke off', windows_error: 'Windows refused that',
+    no_taste: 'Taste needs Overarch 2.0.0 on the PC', no_board: 'That is no longer there',
   };
-  const words = e => TROUBLE[e && e.code] || 'That did not work. Try again.';
+  const words = e => (e && e.code === 'refused' && e.text) || TROUBLE[e && e.code] || 'That did not work. Try again.';
   // The answer, or an error with the server's code in it. The time limit covers the whole answer, not just its start.
   async function pc(path, body = {}, { blob = false, ms = 10000 } = {}) {
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), ms);
@@ -33,11 +34,11 @@
     try {
       const res = await fetch('pc/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: stop.signal });
       ok = res.ok;
-      got = ok && blob ? await res.blob() : await res.json().catch(() => ({}));
+      got = ok && blob ? await res.blob() : await res.json().catch(e => { console.warn('answer:', e); return {}; });
     } catch (e) { got = { error: 'offline' }; ok = false; }
     clearTimeout(timer);
     if (ok) return got;
-    throw Object.assign(new Error('pc'), { code: got.error || 'failed' });
+    throw Object.assign(new Error('pc'), { code: got.error || 'failed', text: String(got.text || '') });
   }
   function failed(e) {   // says what went wrong; the sign-in page when the PC doesn't know this phone any more
     if (!e || !e.code) console.error(e);
@@ -120,7 +121,7 @@
     if (shotUrl) URL.revokeObjectURL(shotUrl);
     shotUrl = '';
   }
-  const bring = n => { try { n.scrollIntoView({ block: 'nearest' }); } catch (e) {} };
+  const bring = n => { try { n.scrollIntoView({ block: 'nearest' }); } catch (e) { console.warn('scroll:', e); } };
   function unfold(n) {   // opens out of a flat bar. Not M.show: dropClip and dropShot set hidden themselves
     const fresh = n.hidden;
     n.hidden = false; bring(n);
@@ -156,11 +157,11 @@
     const url = shotUrl = URL.createObjectURL(blob); $('shotPic').src = url;
     const name = shotName();
     let file = null;
-    try { file = new File([blob], name, { type: 'image/png' }); } catch (e) {}
+    try { file = new File([blob], name, { type: 'image/png' }); } catch (e) { console.warn('screenshot:', e); }
     shot = { name, file: file && sharable(file) ? file : null };
     $('shareBtn').textContent = shot.file ? 'Save or share' : 'Save picture';
     note($('shotNote'), shot.file ? '' : 'Or touch and hold the picture to save it.');
-    try { await $('shotPic').decode(); } catch (e) {}   // before that it has no height to open to
+    try { await $('shotPic').decode(); } catch (e) { console.warn('screenshot:', e); }   // before that it has no height to open to
     if (v !== visit || shotUrl !== url) return;         // Send was closed, or the clipboard was asked for meanwhile
     unfold($('shotOut'));
   });
@@ -264,7 +265,7 @@
     x.upload.onprogress = e => { u.sent = e.loaded; alive(); drawUp(u); };
     x.onload = () => {
       let code = 'failed';
-      try { code = JSON.parse(x.responseText).error || code; } catch (e) {}
+      try { code = JSON.parse(x.responseText).error || code; } catch (e) { console.warn('upload answer:', e); }
       if (x.status === 200) end('done'); else end('bad', code);
     };
     x.onerror = () => end('bad', 'cut_off');
@@ -352,7 +353,7 @@
 
   // ------------------------------------------------------------ the keys of the program in front
   // Each program's own default keys on Windows, checked against its maker's documentation or the default key file it
-  // installs (December 2026). Signs (/ - = [ ]) can't be sent as keys, so shortcuts with one are left out.
+  // installs.
   const WEB = 'Back alt+left|Forward alt+right|Reload f5|Tab ‹ ctrl+shift+tab|Tab › ctrl+tab|New tab ctrl+t|Close tab ctrl+w|Reopen tab ctrl+shift+t|Address ctrl+l|Find ctrl+f';
   const CODE = 'Commands ctrl+shift+p|Files ctrl+p|Search ctrl+shift+f|Go to line ctrl+g|Side bar ctrl+b|Definition f12|Rename f2|Format shift+alt+f|Run f5';
   const CONSOLE = 'Stop ctrl+c|Mode shift+tab|Detail ctrl+o|History ctrl+r';   // Stop is every console's; the others are Claude Code's
@@ -405,7 +406,7 @@
     return Object.hasOwn(OWN, key || '') && all.join() === MODS.filter(m => all.includes(m)).join();
   }
   function loadOwn() {   // what is stored may be damaged: whatever isn't a button is left out
-    let v; try { v = JSON.parse(load('own')); } catch (e) {}
+    let v; try { v = JSON.parse(load('own')); } catch (e) { console.warn('stored buttons are damaged:', e); }
     return (Array.isArray(v) ? v : []).filter(o => o && typeof o.name === 'string' && o.name.trim() && goodKeys(o.keys))
       .map(o => ({ name: o.name.trim().slice(0, NAME_MAX), keys: o.keys })).slice(0, OWN_MAX);
   }
@@ -510,6 +511,7 @@
     front = null; drawKeys(); stopUploads(byHand);
     if (byHand) { box.value = ''; syncBox(); }
   };
+  Object.assign(extras, { pc, words, failed, once, el, icon });   // for taste.js
   arm(''); syncBox(); drawOwn();
   if (meta.t) extras.meta();   // the page may be connected already
 })();

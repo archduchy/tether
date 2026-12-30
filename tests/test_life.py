@@ -74,7 +74,7 @@ class User32:
 
 
 def setUpModule():
-    warnings.simplefilter("ignore", ResourceWarning)  # sockets the tests drop on purpose
+    warnings.filterwarnings("ignore", r"unclosed <socket\.socket", ResourceWarning)  # sockets the tests drop on purpose
     async def idle(ws, c):
         await asyncio.sleep(3600)
 
@@ -100,14 +100,11 @@ class Case(unittest.IsolatedAsyncioTestCase):
             p.__enter__()
             self.addCleanup(p.__exit__, None, None, None)
         for state in ("SESSIONS", "FAILS", "LOCKED", "RECENT_FAILS", "KNOWN_IPS", "LOGINS_IN_FLIGHT", "OPEN_SOCKETS",
-                      "CLIENTS", "UNRELEASED", "KEYS_DOWN"):
+                      "CLIENTS", "UNRELEASED", "KEYS_DOWN", "SAID"):
             getattr(S, state, set()).clear()
         S.SCREENS[:] = [mock.Mock(rect={"left": left, "top": 0, "width": w, "height": h}, next_gdi=0.0)
                         for left, w, h in ((0, 2560, 1440), (-1920, 1920, 1080), (2560, 1920, 1080))]
         self.addCleanup(S.SCREENS.clear)
-
-    async def asyncSetUp(self):
-        asyncio.get_running_loop().set_debug(False)  # unittest turns it on: every slow moment of a busy PC gets printed
 
     async def serve(self):
         app = web.Application(middlewares=[S.host_guard])
@@ -245,7 +242,59 @@ class SignIn(Case):
         writer.close()
         self.assertEqual((S.FAILS, S.RECENT_FAILS, set(S.LOGINS_IN_FLIGHT)), ({}, [], set()))
 
-    async def test_a_packed_body_is_never_unpacked(self):  # 2 MB of them held 2 GB, unpacked before any check
+    async def test_only_the_phones_doing_is_silent_at_the_sign_in(self):
+        with self.assertNoLogs("aiohttp.server", "ERROR"):
+            for body in (b"{", b"[]", b'"key"', b"{}", b"\xff", b"[" * 4000, b"1" * 5000):
+                async with self.phone().post(self.url + "/login", data=body) as r:
+                    self.assertEqual((r.status, await r.json()), (400, {"error": "unreadable"}), body[:9])
+        with self.assertLogs("aiohttp.server", "ERROR") as said:  # aiohttp's own line: it is broken before the sign-in sees it
+            reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+            writer.write(f"POST /login HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n".encode())
+            self.assertIn(b" 400 ", await asyncio.wait_for(reader.readline(), 6))
+            writer.close()
+        self.assertEqual([r.exc_info[0].__name__ for r in said.records], ["BadHttpMessage"])
+        with mock.patch.object(S, "read_json", side_effect=AttributeError("a fault in here")), \
+                self.assertLogs("aiohttp.server", "ERROR") as said:
+            self.assertEqual(await self.login(self.phone()), (400, "unreadable"))
+        self.assertEqual((len(said.records), said.records[0].exc_info[0]), (1, AttributeError))
+        self.assertEqual((S.FAILS, S.RECENT_FAILS, set(S.LOGINS_IN_FLIGHT)), ({}, [], set()))
+
+    async def test_a_message_that_fails_is_reported_and_the_next_one_counts(self):
+        me = self.phone()
+        await self.login(me)
+        ws, c = await self.connect(me)
+        short, out = S.RequestErrors(), io.StringIO()
+        log = S.logging.getLogger("aiohttp.server")
+        with mock.patch.object(log, "handlers", [short]), mock.patch.object(log, "propagate", False), redirect_stdout(out):
+            for _ in range(3):
+                await ws.send_json({"t": "rel", "dx": "a secret text"})
+            await ws.send_json({"t": "click"})
+            await self.settle(ws)
+        self.assertEqual([d for d in self.pc.did if d[0] == "left"], [("left", "down"), ("left", "up")])
+        self.assertEqual(out.getvalue().count("[!] a request went wrong (ValueError, server.py line"), 1, out.getvalue())
+        self.assertNotIn("secret", out.getvalue())
+
+    async def test_what_fails_in_the_background_is_reported(self):
+        async def fails(e):
+            raise e
+        with self.assertLogs("aiohttp.server", "ERROR") as said:
+            for e in (ConnectionResetError("the phone left"), KeyError("a fault")):
+                task = S.background(fails(e))
+                await asyncio.wait([task])
+                await asyncio.sleep(0)
+        self.assertEqual([r.exc_info[0] for r in said.records], [KeyError])
+
+    async def test_a_goodbye_that_fails_still_cuts_the_connection(self):
+        for error, out in ((ConnectionResetError(), None), (asyncio.TimeoutError(), None), (KeyError("a fault"), KeyError)):
+            ws, line = mock.Mock(close=mock.AsyncMock(side_effect=error)), mock.Mock()
+            if out:
+                with self.assertRaises(out):
+                    await S.hang_up(ws, line, 4001, b"signed out")
+            else:
+                await S.hang_up(ws, line, 4001, b"signed out")
+            line.abort.assert_called_once_with()
+
+    async def test_a_packed_body_is_never_unpacked(self):
         async def nothing(app):
             yield
         with mock.patch.object(S, "start_housekeeping", nothing):
@@ -398,7 +447,7 @@ class Connection(Case):
         self.assertEqual(self.pc.did, [("left", "down"), ("left", "up")])
         self.assertEqual(c.monitor, 2)
 
-    async def test_a_remembered_screen_gets_the_pointer_at_the_first_touch(self):  # 27: it clicked on the other screen
+    async def test_a_remembered_screen_gets_the_pointer_at_the_first_touch(self):  # 27
         slide, click = {"t": "rel", "dx": 10, "dy": 0}, {"t": "click", "b": "left"}
         scroll, press = {"t": "scroll", "dy": 120}, {"t": "down", "b": "left"}
         for first in (slide, click, scroll, press):
@@ -636,8 +685,7 @@ class KeysWithTheMouse(Case):
 
     async def test_scrolling_presses_them_once(self):  # Shift 60 times a second would bring up Sticky Keys
         ws, c = await self.connect(self.me)
-        with mock.patch.object(S, "SCROLL_KEYS_FOR", 1.5):  # on a busy PC five messages may take a while
-            await self.tell(ws, *[{"t": "scroll", "dy": 10, "mods": ["shift"]}] * 5)
+        await self.tell(ws, *[{"t": "scroll", "dy": 10, "mods": ["shift"]}] * 5)
         self.assertEqual(self.took(), ["shift down"] + ["wheel 10"] * 5)
         await self.until(lambda: self.pc.did)  # a moment after the last one
         self.assertEqual(self.took(), ["shift up"])
@@ -783,11 +831,12 @@ class KeysWithTheMouse(Case):
         self.assertEqual(self.pc.did[-3], ("left", "up"))
         await self.tell(ws, {"t": "up", "b": "left"})
 
-    def test_no_new_way_in(self):  # 1.4.0 added keys to messages that were there, and nothing a phone can ask for
+    def test_no_new_way_in(self):  # a phone can ask for nothing beyond this list
         self.assertEqual(sorted(r.path for r in S.PC_ROUTES), sorted("/pc/" + r for r in (
-            "clipboard/get", "clipboard/set", "windows", "window", "front-rect", "power", "screenshot", "upload", "open-folder")))
+            "clipboard/get", "clipboard/set", "windows", "window", "front-rect", "power", "screenshot", "upload", "open-folder",
+            *("taste/" + t for t in ("state", "boards", "board", "picture", "judge", "say", "remove", "undo", "done")))))
         self.assertEqual(S.INPUT_MSGS, {"move", "rel", "down", "up", "click", "scroll", "key", "combo", "text"})
-        self.assertEqual(len(S.PUBLIC_FILES), 13)
+        self.assertEqual(len(S.PUBLIC_FILES), 15)
 
     async def test_a_phone_that_only_watches_or_is_not_signed_in_can_do_none_of_it(self):
         everything = [{"t": t, "b": b, "dy": 10, "mods": ["ctrl", "shift", "alt"]} for t in ("click", "down", "scroll", "up") for b in ("left", "middle", "right")]
@@ -878,7 +927,7 @@ class Sound(Case):
         self.assertEqual(card.opened, ["old", "new"])
         self.assertFalse([g for g in got if isinstance(g, Exception)])
 
-    async def test_it_says_when_a_sound_has_ended(self):  # 50: the phone took every pause for a late delivery
+    async def test_it_says_when_a_sound_has_ended(self):  # 50
         card, chunk, packets = Card(), S.AUDIO_CHUNK * 2, []
         for name in ("_capture_available_frames", "_capture_buffer", "_capture_release"):
             p = mock.patch.object(Recorder, name, None, create=True)
@@ -974,8 +1023,7 @@ class Certificate(Case):
         mine = {S.user_sid(), S.SYSTEM_SID}
         return {p.name: S.who_may_open(p) - mine for p in [self.dir, *self.dir.iterdir()] if S.who_may_open(p) - mine}
 
-    @unittest.skipUnless((STAGING.parent / "rebuild" / "server.py").exists(), "no other copy here")
-    def test_first_start_next_to_the_old_copy(self):
+    def test_first_start_next_to_the_old_copy(self):  # 3
         self.dir.mkdir(parents=True)
         icacls(self.dir.parent, "/grant", "*S-1-1-0:(OI)(CI)RX")  # as the sandbox's group has on the real one
         self.old_copy()

@@ -279,4 +279,4 @@ def listeners(first: int, last: int) -> dict[int, int]:
             return dict(sorted(out.items()))
         if r != 122:  # ERROR_INSUFFICIENT_BUFFER
             break
-    return {}
+    raise ctypes.WinError(r)

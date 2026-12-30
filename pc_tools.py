@@ -132,6 +132,9 @@ _types(kernel32, {
     "OpenProcess": (HANDLE, wt.DWORD, wt.BOOL, wt.DWORD),
     "QueryFullProcessImageNameW": (wt.BOOL, HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD)),
     "CloseHandle": (wt.BOOL, HANDLE),
+    "GetVolumePathNameW": (wt.BOOL, wt.LPCWSTR, wt.LPWSTR, wt.DWORD),
+    "GetVolumeInformationW": (wt.BOOL, wt.LPCWSTR, wt.LPWSTR, wt.DWORD, ctypes.POINTER(wt.DWORD),
+                              ctypes.POINTER(wt.DWORD), ctypes.POINTER(wt.DWORD), wt.LPWSTR, wt.DWORD),
 })
 _types(advapi32, {
     "OpenProcessToken": (wt.BOOL, HANDLE, wt.DWORD, ctypes.POINTER(HANDLE)),
@@ -681,6 +684,15 @@ def open_folder():
         raise PcError("cannot_open") from None
 
 
+def can_be_marked(folder):
+    """Does the drive of this folder keep named streams? NTFS does, exFAT and FAT32 don't."""
+    root, flags = ctypes.create_unicode_buffer(1024), wt.DWORD()
+    if not kernel32.GetVolumePathNameW(str(folder), root, len(root)) or \
+            not kernel32.GetVolumeInformationW(root, None, 0, None, None, ctypes.byref(flags), None, 0):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return bool(flags.value & 0x00040000)  # FILE_NAMED_STREAMS
+
+
 class _Part:
     """One file on its way in. These methods block; only one runs at a time."""
 
@@ -707,7 +719,7 @@ class _Part:
             try:
                 if PART_NAME.search(old.name) and time.time() - old.stat().st_mtime > 86400:
                     old.unlink()
-            except OSError:
+            except (FileNotFoundError, PermissionError):
                 pass
 
     def write(self, data):
@@ -718,11 +730,11 @@ class _Part:
 
     def finish(self):
         self.file.close()
-        try:  # before it gets its real name, so it's never there unmarked
+        if can_be_marked(self.folder):  # before it gets its real name, so it's never there unmarked
             with open(f"{self.path}:Zone.Identifier", "wb") as mark:
                 mark.write(b"[ZoneTransfer]\r\nZoneId=3\r\n")
-        except OSError:
-            pass  # a disk without alternate streams (exFAT): browsers save there without the mark as well
+        else:
+            print("[!] a file was saved without Windows' \"from the internet\" mark: its drive can't hold it")
         stem, ext = os.path.splitext(self.name)
         number, refused = 1, 0
         while True:
@@ -743,13 +755,16 @@ class _Part:
         """Removes what is there, unless it was finished."""
         if self.file:
             self.file.close()
-        for _ in range(20):
-            if not self.path:
-                return
+        refused = 0
+        while self.path:
             try:
                 self.path.unlink(missing_ok=True)
                 self.path = None
-            except OSError:
+            except OSError as e:
+                refused += 1
+                if refused == 20:  # not raised: the phone is to hear why the file wasn't saved
+                    print(f"[!] a piece of a file that wasn't saved is still there ({type(e).__name__})")
+                    return
                 time.sleep(0.1)
 
 

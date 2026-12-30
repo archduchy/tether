@@ -6,4 +6,4 @@ try {
   if (get('theme') === 'light') root.classList.add('light');
   if (get('still') === '1') root.classList.add('still');
   if (/^(violet|pink|ocean|slate)$/.test(accent)) root.dataset.accent = accent;
-} catch (e) {}
+} catch (e) { console.warn('look:', e); }

@@ -1,7 +1,9 @@
 """Key presses, with SendInput and the keyboard layout stubbed: nothing reaches the real PC."""
+import io
 import os
 import sys
 import unittest
+from contextlib import redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -30,6 +32,14 @@ class Combo(unittest.TestCase):
     def test_what_cannot_be_pressed_sends_nothing(self):
         for keys in (("win", "é"), ("ctrl", "@"), ("win", "nosuchkey"), ("alt", "😀")):
             self.assertEqual(self.press(*keys), [], keys)
+
+    def test_an_unknown_key_is_said_once(self):
+        out = io.StringIO()
+        with mock.patch.object(server, "SAID", set()), redirect_stdout(out):
+            for _ in range(3):
+                self.assertEqual(self.press("win", "nosuchkey"), [])
+        self.assertEqual(len(out.getvalue().splitlines()), 1, out.getvalue())
+        self.assertNotIn("nosuchkey", out.getvalue())
 
     def test_track_keys(self):
         self.assertEqual([k for k, up in self.press("nexttrack") if not up], [0xB0])

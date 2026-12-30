@@ -35,10 +35,9 @@ STALL_LIMIT = 30.0  # a message the window program does not take: it hangs and i
 GUARD_LIMIT = 5.0   # no answer from guard: the request is refused
 CLOSE_WAIT = 3.0    # the window stays this long for calls that still run
 CALL_LIMIT = 8.0    # and the app this long after it
-END_LIMIT = 30.0    # for the window program to end: page and storage are done in 0.5 s, but on a full PC Windows took up to 23 s to
-                    # clear it away (graphics part and main program, measured 2026-12-29); stopping it doesn't make that shorter
+END_LIMIT = 30.0    # for the window program to end, Windows' clearing it away included
 KILL_LIMIT = 10.0   # and this long after it was stopped
-LOST_LIMIT = 1.0    # the same when it ended by itself or hangs: it puts nothing away any more, and its helpers would take 10 s
+LOST_LIMIT = 1.0    # the same when it ended by itself or hangs: it puts nothing away any more
 LOOK_EVERY = 0.5    # how often it is checked that the window is still there while its program says nothing
 _k = ctypes.WinDLL("kernel32", use_last_error=True)
 for _n, _a, _r in (
@@ -57,6 +56,12 @@ _u.GetWindowThreadProcessId.argtypes, _u.GetWindowThreadProcessId.restype = [W.H
 
 class ShellError(RuntimeError):
     pass
+
+
+def _kind(e: BaseException) -> str:
+    """The error's name and number for the log, without its text: that may hold a path."""
+    n = getattr(e, "winerror", None) or getattr(e, "errno", None)
+    return type(e).__name__ + (f" {n}" if n else "")
 
 
 class _Limits(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
@@ -114,6 +119,13 @@ class Shell:
         self.focused = self.closed = False  # closed: the window went the usual way, its program did not just die
         self.ended_itself = False  # it ended the pipe too: its last act
         self.laps: dict[str, int] = {}
+        self.told: set[str] = set()
+
+    def _once(self, text: str) -> None:
+        """For what can come again and again: one line in the log per run."""
+        if text not in self.told:
+            self.told.add(text)
+            self.log(text)
 
     # ---- start and end
     def open(self, cfg: dict, profile: Path, name: str = "app") -> None:
@@ -144,7 +156,8 @@ class Shell:
             while not got and time.time() < end and self.proc.poll() is None:
                 t.join(0.05)
             if not got or isinstance(got[0], Exception):
-                raise ShellError(f"The window program did not start (exit code {self.proc.poll()}).")
+                why = f", {_kind(got[0])}" if got else ""
+                raise ShellError(f"The window program did not start (exit code {self.proc.poll()}{why}).")
             pid = ctypes.c_ulong()
             if not _k.GetNamedPipeClientProcessId(got[0].fileno(), ctypes.byref(pid)) or pid.value != self.proc.pid:
                 raise ShellError("A stranger answered instead of the window program.")
@@ -156,8 +169,8 @@ class Shell:
             if t.is_alive():
                 try:  # accept() can't be called off: it gets this connection
                     Client(address).close()
-                except OSError:
-                    pass
+                except OSError as e:
+                    self.log(f"window: the unused pipe could not be called off: {_kind(e)}")
                 t.join(2)
             if got and not isinstance(got[0], Exception):
                 got[0].close()
@@ -183,29 +196,29 @@ class Shell:
         if not self.calls_done(CALL_LIMIT):
             self.log(f"window: {self.running} call(s) of the page still running after {CALL_LIMIT:.0f} s, left behind")
         self.line.put(None)
-        clean, begun = self.closed and self.ended_itself, time.monotonic()
+        begun = time.monotonic()
         limit = END_LIMIT if self.closed or self.leaving else LOST_LIMIT
         if not self._ended(limit):
-            if clean:  # the page's last change is on disk 0.03 s after the pipe's end (never stop it at once: that lost some); then it
-                self.laps["stopped"] = 1  # only waits for turns, 3 s to over 90 s on a full PC. No fault; the times stay in laps
-            else:
-                self.log(f"window: its program had not ended after {limit:.0f} s and was stopped")
+            # never stop it before the limit: its page's last change reaches the disk after the pipe's end
+            self.laps["stopped"] = 1
+            self.log(f"window: its program had not ended after {limit:.0f} s and was stopped")
             self.kill()
             self.job.close()  # its helpers too
-            self._ended(KILL_LIMIT)
+            if not self._ended(KILL_LIMIT):
+                self.log(f"window: its program was still there {KILL_LIMIT:.0f} s after that")
         self.laps["ended"] = round((time.monotonic() - begun) * 1000)
         self.job.close()
 
     def _ended(self, limit: float) -> bool:
         me = _k.GetCurrentThread()
-        _k.SetThreadPriority(me, 2)  # on a full PC this thread is as short of turns as the ones it waits for
+        _k.SetThreadPriority(me, 2)  # above normal while it waits, so it gets its turns
         try:
             return self._ends(limit)
         finally:
             _k.SetThreadPriority(me, 0)
 
     def _ends(self, limit: float) -> bool:
-        end = time.monotonic() + limit  # its idle threads are left to take their time: raising them looks like malware to a scanner
+        end = time.monotonic() + limit  # never raise the child's thread priorities: a scanner takes that for malware
         while self.proc.poll() is None or self.job.active():
             if time.monotonic() > end:
                 return False
@@ -245,7 +258,9 @@ class Shell:
                     return
                 if ov.GetOverlappedResult(True)[1]:
                     return
-            except OSError:  # the window is gone
+            except OSError as e:
+                if not (self.gone.is_set() or self.leaving or self.closed):
+                    self.log(f"window: a message could not be sent: {_kind(e)}")
                 return
 
     @staticmethod
@@ -275,8 +290,8 @@ class Shell:
         return self.do("js", timeout, code=code, gesture=gesture)
 
     def _read(self) -> None:
-        """Until the pipe ends or the window has gone without a word. On a full PC a killed program keeps its pipe open for up
-        to 14 seconds, until its last sleepy helper thread had a turn; its window goes at once."""
+        """Until the pipe ends or the window has gone without a word. A killed program's pipe can stay open after its window
+        has gone."""
         rest = b""
         try:
             while True:
@@ -288,8 +303,12 @@ class Shell:
                 *lines, rest = rest.split(b"\n")
                 for line in lines:
                     self._take(json.loads(line))
-        except (EOFError, OSError):
+        except EOFError:
             self.ended_itself = self.closed
+        except OSError as e:
+            self.ended_itself = self.closed
+            if not self.closed:
+                self.log(f"window: its pipe broke: {_kind(e)}")
         except Exception:  # noqa: BLE001
             self.log(traceback.format_exc())
         finally:
@@ -304,8 +323,8 @@ class Shell:
                     _k.CancelIoEx(self.conn.fileno(), None)
                     self.writer.join(0.05)
                 self.conn.close()
-            except OSError:
-                pass
+            except OSError as e:
+                self.log(f"window: its pipe could not be closed: {_kind(e)}")
 
     def _there(self) -> bool:
         """Is the window still there? One that may close, or has not come yet, says so itself: its pipe ends."""
@@ -357,8 +376,9 @@ class Shell:
     def _keeps_order(self, m: dict) -> bool:
         try:
             return bool(self.in_order and self.in_order(m["name"], m["args"]))
-        except Exception:  # noqa: BLE001
-            return True  # odd arguments; the call itself refuses them
+        except Exception as e:  # noqa: BLE001  odd arguments; the call itself refuses them
+            self._once(f"window: in_order failed for {str(m.get('name'))[:40]}: {_kind(e)}")
+            return True
 
     def _in_order(self) -> None:
         while (m := self.line.get()) is not None:
@@ -368,8 +388,11 @@ class Shell:
         try:
             out = {"ok": self.on_call(m["name"], m["args"])}
             self._line(out)
-        except PermissionError:
+        except PermissionError as e:
             out = {"err": "refused"}
+            if e.errno is not None:  # Windows refused a file, not the kit the call
+                self.log(f"window: {str(m.get('name'))[:40]} failed: {_kind(e)}")
+                out = {"err": "failed"}
         except Exception:  # noqa: BLE001
             self.log(traceback.format_exc())
             out = {"err": "failed"}

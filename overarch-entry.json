@@ -8,5 +8,5 @@
   "run": ["C:\\Users\\you\\AppData\\Local\\Programs\\Python\\Python310\\pythonw.exe", "Tether.pyw"],
   "log": "data/app.log",
   "version": { "file": "version.json", "key": "version" },
-  "updated": { "files": ["Tether.pyw", "server.py", "pc_tools.py", "tether/*.py", "tether/page/*", "static/*"] }
+  "updated": { "files": ["Tether.pyw", "server.py", "pc_tools.py", "taste.py", "tether/*.py", "tether/page/*", "static/*"] }
 }

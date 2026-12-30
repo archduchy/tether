@@ -18,16 +18,15 @@ try:
 except Exception:
     if CHECK:
         raise
+    import ctypes
+    why = traceback.format_exc()
+    if sys.stderr:
+        sys.stderr.write(why)
+    details = HERE / "data" / "app.log"
     try:
-        (HERE / "data").mkdir(exist_ok=True)
-        with open(HERE / "data" / "app.log", "a", encoding="utf-8") as f:
-            f.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} [launcher]\n{traceback.format_exc()}")
-        import ctypes
-        try:
-            from tether.about import NAME
-        except Exception:
-            NAME = "Tether"
-        ctypes.windll.user32.MessageBoxW(None, f"{NAME} could not start.\n\nDetails: {HERE / 'data' / 'app.log'}",
-                                         NAME, 0x10010)
-    except Exception:
-        pass
+        details.parent.mkdir(exist_ok=True)
+        with open(details, "a", encoding="utf-8") as f:
+            f.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} [launcher]\n{why}")
+    except OSError as e:
+        details = f"{why}\n(app.log couldn't be written: {type(e).__name__})"
+    ctypes.windll.user32.MessageBoxW(None, f"Tether could not start.\n\nDetails: {details}", "Tether", 0x10010)

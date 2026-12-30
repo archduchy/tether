@@ -65,12 +65,19 @@ def page_parts() -> dict[str, str]:
             (("/*SUITE_CSS*/", "suite.css"), ("/*SUITE_ICONS*/", "icons.js"), ("/*SUITE_JS*/", "suite.js"))}
 
 
-def sharp() -> None:
-    """Real pixels in this program, before it measures anything: the window program counts in them too."""
+def sharp() -> str:
+    """Real pixels in this program, before it measures anything: the window program counts in them too. '' when that is so,
+    else what is wrong."""
     try:
-        _u.SetProcessDpiAwarenessContext(_vp(-4))
-    except (AttributeError, OSError):
-        pass
+        if _u.SetProcessDpiAwarenessContext(_vp(-4)):
+            return ""
+        code = ctypes.get_last_error()  # 5: it was set before, by whom and to what is asked now
+        _u.GetThreadDpiAwarenessContext.restype = _vp
+        _u.GetAwarenessFromDpiAwarenessContext.argtypes = [_vp]
+        level = _u.GetAwarenessFromDpiAwarenessContext(_u.GetThreadDpiAwarenessContext())  # 2: real pixels
+        return "" if level == 2 else f"Windows refused it (error {code}, level {level})"
+    except (AttributeError, OSError) as e:
+        return shellwin._kind(e)
 
 
 _saving = threading.Lock()
@@ -104,7 +111,8 @@ class _SignOut:
     def __init__(self, fn, log):
         self.fn, self.log, self.hwnd, self.up = fn, log, 0, threading.Event()
         threading.Thread(target=self._run, name="sign-out", daemon=True).start()
-        self.up.wait(5)
+        if not self.up.wait(5):
+            log("the sign-out window was not there after 5 s")
 
     def _run(self) -> None:
         class Class(ctypes.Structure):
@@ -151,6 +159,21 @@ def _visible(rect) -> list[int]:
     return [r.left + side, r.top, r.right - side, r.bottom - below]
 
 
+def _logged(log, fn, *a) -> None:
+    """For a thread of its own: an error in it goes to the app's log."""
+    try:
+        fn(*a)
+    except Exception:
+        log(traceback.format_exc())
+
+
+def _browse(log, url: str) -> None:
+    try:
+        os.startfile(url)
+    except OSError as e:
+        log(f"a link could not be opened: {shellwin._kind(e)}")
+
+
 def _px(v) -> bool:
     return type(v) is int and 0 <= v <= 100_000
 
@@ -179,7 +202,8 @@ class Window:
 
     # ---- the look: theme and reduced motion ----------------------------------------------------------------------------
     def look_load(self) -> None:
-        sharp()
+        if why := sharp():
+            self.log(f"sharp drawing isn't available: {why}")
         kept = self.kept(self.LOOK)
         self.theme = "light" if kept.get("theme") == "light" else "dark"
         self.reduce_motion = kept.get("reduce_motion") is True
@@ -199,11 +223,12 @@ class Window:
             setattr(self, k, v)
         try:
             with _saving:
-                self._write(self.LOOK, {**self._read(self.LOOK), **new})
-            return True
+                if self._write(self.LOOK, {**self._read(self.LOOK), **new}) is not False:
+                    return True
+            self.log(f"{', '.join(new)} not saved in {self.LOOK}")
         except OSError as e:  # it counts until the window is closed; the file stays as it is
-            self.log(f"{', '.join(new)} not saved, {self.LOOK} can't be read just now: {e!r}")
-            return False
+            self.log(f"{', '.join(new)} not saved in {self.LOOK}: {shellwin._kind(e)}")
+        return False
 
     def look_class(self) -> str:
         """The classes of <html>, so the first paint is already right."""
@@ -269,7 +294,7 @@ class Window:
         ctypes.WinDLL("kernel32").SetProcessShutdownParameters(FIRST_OUT, 0)
         out = _SignOut(self._session_end, self.log)
         if then:
-            threading.Thread(target=then, args=(self,), name="then", daemon=True).start()
+            threading.Thread(target=_logged, args=(self.log, then, self), name="then", daemon=True).start()
         try:
             sh.wait()
         finally:
@@ -388,7 +413,7 @@ class Window:
         if not ok or m.get("gesture") is not True or not url.isprintable() or any(c in url for c in ' "<>\\^`{|}'):
             return False
         if not self.hidden:  # a check never opens anything
-            threading.Thread(target=os.startfile, args=(url,), name="link", daemon=True).start()
+            threading.Thread(target=_browse, args=(self.log, url), name="link", daemon=True).start()
         return True
 
     def forward(self) -> None:
@@ -400,7 +425,7 @@ class Window:
         if not winmotion.enabled():
             return
         try:
-            _stages.append(stage := winmotion.Stage(hidden=self.hidden, on_end=self._stage_end, reveal=self.fs_reveal))
+            _stages.append(stage := winmotion.Stage(hidden=self.hidden, on_end=self._stage_end, reveal=self.fs_reveal, log=self.log))
             if self.shell.gone.is_set():
                 stage.close()
             elif stage.ok:
@@ -415,12 +440,16 @@ class Window:
         """The saved window place, or None when it is damaged or no longer on a screen."""
         try:
             s = self.kept("window.json")
+            if not s:
+                return None  # no file yet
             l, t, r, b = (int(v) for v in s["rect"])
             strip = W.RECT(l + 40, t, max(l + 41, r - 40), t + 32)
-            if 300 <= r - l <= 20000 and 200 <= b - t <= 20000 and _u.MonitorFromRect(ctypes.byref(strip), 0):
+            if not (300 <= r - l <= 20000 and 200 <= b - t <= 20000):
+                raise ValueError("size")
+            if _u.MonitorFromRect(ctypes.byref(strip), 0):
                 return {"rect": (l, t, r, b), "max": bool(s.get("max"))}
-        except (KeyError, TypeError, ValueError):
-            pass
+        except (KeyError, TypeError, ValueError, OverflowError, AttributeError, ctypes.ArgumentError) as e:
+            self.log(f"window.json is damaged, the window opens in its usual place: {type(e).__name__}")
         return None
 
     def save_place(self) -> None:
@@ -429,8 +458,11 @@ class Window:
         wp = self.full.place if self.full.on else (_placement(self.hwnd) if _u.IsWindow(self.hwnd) else None)
         if wp:  # closed in full screen: the place from before it
             r = wp.normal
-            self._write("window.json", {"rect": [r.left, r.top, r.right, r.bottom],
-                                        "max": wp.show == 3 or (wp.show == 2 and bool(wp.flags & 2))})
+            if self._write("window.json", {"rect": [r.left, r.top, r.right, r.bottom],
+                                           "max": wp.show == 3 or (wp.show == 2 and bool(wp.flags & 2))}) is False:
+                self.log("the window's place was not saved")
+        else:
+            self.log("the window's place can't be read and was not saved")
 
     # ---- size switches that morph --------------------------------------------------------------------------------------
     def _switch(self, why: str) -> dict:
@@ -443,7 +475,7 @@ class Window:
             with fs.lock:
                 fs.seq += 1
                 seq, fs.hidden = fs.seq, True
-            staged = False
+            staged = ok = False
             try:
                 staged = self._stage_begin(seq, why)
                 sh.do("see", on=False)
@@ -458,12 +490,13 @@ class Window:
                         _u.ShowWindow(self.hwnd, 3 if why == "max" else 9)
                     else:
                         sh.do("max" if why == "max" else "restore")
+                ok = True
             except Exception:
                 self.log(traceback.format_exc())
             finally:
                 fs.log.append({"ev": "cloak", "why": why, "seq": seq, "t": time.time() * 1000, "stage": staged, "path": fs.path})
                 self._size_moved(seq)
-        return {"ok": True}
+        return {"ok": ok}
 
     def _size_moved(self, seq: int) -> None:
         """The window has its new size: a page frame of that size (win_frame) shows it, or the timer does."""
@@ -486,7 +519,10 @@ class Window:
         try:
             self.shell.do("see", 2, on=True)
         except shellwin.ShellError:
-            self.shell.post("see", on=True)
+            if self.shell.post("see", on=True) and not self.shell.leaving:  # False: the window has gone
+                self.shell._once("window: showing it again after a size switch was not confirmed within 2 s")
+        if why == "timeout" and not self.shell.gone.is_set():
+            self.shell._once("window: shown again after a size switch by the timer, not by its page")
         fs.log.append({"ev": "reveal", "why": why, "seq": seq, "t": time.time() * 1000})
         if fs.stage:
             fs.stage.revealed(seq, why)

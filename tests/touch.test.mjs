@@ -33,7 +33,7 @@ async function zoomIn(app, z = 3, x = 0, y = 0) {   // x, y: -1 left/top edge, 0
   await app.run(400);
 }
 
-// ------------------------------------------------------------ plain use, which must stay as it was
+// ------------------------------------------------------------ plain use
 test('taps, double taps, long presses and two-finger taps', async () => {
   const app = await launch();
   await app.tap(195, 110);
