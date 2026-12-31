@@ -85,12 +85,12 @@
   let lastRoom = 326; // as at first; Settings lies over the page: then the code is drawn for the room it had
   function drawQR() {
     const c = $('qr'), rows = S.codes && S.codes.qr, ok = goodQR(rows), room = $('codes').clientWidth || lastRoom;
-    $('codes').classList.toggle('under', room < 200); // large text: the PIN stands under the code
+    const under = room < 240; $('codes').classList.toggle('under', under); // large text: the PIN stands under the code, beside it the code gets too small for a camera
     hide(c, !ok); hide($('noqr'), ok || !S.codes);
     if (!ok) { c.width = c.height = 0; c.style.width = c.style.height = ''; return; }
     const dpr = window.devicePixelRatio || 1, all = rows.length + 8;
     lastRoom = room;
-    const want = room < 200 ? room : Math.min(Math.max(180, Math.min(248, room * .55)), Math.max(120, room - 82));
+    const want = under ? Math.min(room, 248) : Math.min(Math.max(180, Math.min(248, room * .55)), Math.max(120, room - 82));
     const m = Math.max(2, Math.floor(want * dpr / all + .02)), side = m * all;
     if (c.width === side && c._rows === rows.join('')) return;
     c.width = c.height = side; c.style.width = c.style.height = side / dpr + 'px'; c._rows = rows.join('');

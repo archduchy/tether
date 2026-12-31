@@ -188,6 +188,10 @@ window.Suite = (() => {
     m.style.left = Math.round(Math.max(8, Math.min(x, innerWidth - w - 8))) + 'px';
     m.style.top = Math.round(up ? A.top - h - (ctl ? 4 : 0) : A.bottom + (ctl ? 4 : 0)) + 'px';
     if (find) { m.style.width = w + 'px'; m.style.height = h + 'px'; } // stays put while the rows get fewer
+    const more = ['up', 'down'].map((d) => { const n = el('i', 'more ' + d); n.setAttribute('aria-hidden', 'true'); n.append(icon('down')); if (d === 'up') { if (find) n.style.top = find.offsetHeight + 'px'; hl.after(n); } else m.append(n); return n; });
+    if (find) m.insertBefore(find, more[0]);
+    const ends = () => { more[0].classList.toggle('on', m.scrollTop > 6); more[1].classList.toggle('on', m.scrollHeight - m.clientHeight - m.scrollTop > 6); }; // 5 are the menu's own edge
+    m.addEventListener('scroll', ends, { passive: true }); ends();
     let on = -1, typed = '', typedAt = 0, done; const off = (x) => x.i.disabled || x.r.hidden;
     function mark(k, jump) {
       if (k === on || !rows[k] || off(rows[k])) return;
@@ -226,7 +230,7 @@ window.Suite = (() => {
       const words = find.value.toLowerCase().split(/\s+/).filter(Boolean);
       for (const x of rows) x.r.hidden = !words.every((t) => x.i.text.toLowerCase().includes(t));
       for (const n of m.querySelectorAll('.head,hr')) n.hidden = !!words.length;
-      if (rows[on]) rows[on].r.classList.remove('act'); on = -1; hl.hidden = true; m.scrollTop = 0; mark(rows.findIndex((x) => !off(x)), true);
+      if (rows[on]) rows[on].r.classList.remove('act'); on = -1; hl.hidden = true; m.scrollTop = 0; mark(rows.findIndex((x) => !off(x)), true); ends();
     });
     if (o.stay) m.addEventListener('mousedown', (e) => e.preventDefault()); else (find || m).focus({ preventScroll: true }); // stay: the text keeps the focus
     const first = rows.findIndex((x) => x.i.on); if (first >= 0) mark(first, true); else if (!root.classList.contains('bym')) mark(rows.findIndex((x) => !off(x)), true);
@@ -298,8 +302,9 @@ window.Suite = (() => {
 
   // ---- the look: kept by the app's Python side, which also puts the classes into the page before it is first drawn
   const theme = () => (root.classList.contains('light') ? 'light' : 'dark');
-  function setTheme(t) { root.classList.remove('dark', 'light'); root.classList.add(t); call('win_theme', t); }
-  function setMotion(less) { root.classList.toggle('oa-reduced', less); call('win_motion', less); toast(less ? 'Less motion' : 'Full motion', { kind: 'ok' }); }
+  const keepSet = async (n, ...a) => { const r = await call(n, ...a); if (r && r.ok === false) toast('This setting couldn\u2019t be saved. It counts until you close the window.', { kind: 'error' }); return r; };
+  function setTheme(t) { root.classList.remove('dark', 'light'); root.classList.add(t); keepSet('win_theme', t); }
+  async function setMotion(less) { root.classList.toggle('oa-reduced', less); const r = await keepSet('win_motion', less); if (!r || r.ok !== false) toast(less ? 'Less motion' : 'Full motion', { kind: 'ok' }); }
 
   // ---- Settings: a view of its own behind the gear. An app adds cards: Suite.init({cards: [() => Suite.card('Title', rows)]})
   function row(label, ctl, hint) {
@@ -340,8 +345,8 @@ window.Suite = (() => {
       body.classList.toggle('maxed', !!s.max); body.classList.toggle('fs', !!s.fullscreen);
       if (full) name(full, s.fullscreen ? 'Exit full screen (F11)' : 'Full screen (F11)');
       if (!s.hidden) return;
-      await Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), wait(120)]);
-      if (mine !== round) return;
+      const drawn = await Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))), wait(120)]);
+      if (mine !== round) return; if (!drawn) continue; // the window may show only what is drawn
       const r = await call('win_frame', Math.round(innerWidth * devicePixelRatio), Math.round(innerHeight * devicePixelRatio), !!s.fullscreen);
       if (!r || !r.hidden || r.staged) return;
       await wait(16);
@@ -435,7 +440,7 @@ window.Suite = (() => {
     e.preventDefault(); const own = [];
     if (P && P.words && has('win_spell') && f.spellcheck && !secret(f) && !f.readOnly) {
       const w = wordAt(f), r = w && await call('win_spell', w.word); if (open && open !== openBefore) return;
-      const tell = (what) => async () => { m.back(); await call('win_word', w.word, what); };
+      const tell = (what) => async () => { m.back(); const r = await call('win_word', w.word, what); if (!r || r.ok === false) toast('Your words couldn\u2019t be saved.', { kind: 'error' }); };
       if (r && r.wrong) own.push(...(r.near.length ? r.near.map((x) => ({ text: x, run: () => w.put(x) })) : [{ text: 'No idea what was meant', disabled: true }]), '-', { text: 'Add to my words', run: tell('add') }, { text: 'Ignore until I close this', run: tell('ignore') }, '-');
       else if (r && r.mine) own.push({ text: 'Remove from my words', run: tell('remove') }, '-');
     }
@@ -487,7 +492,7 @@ window.Suite = (() => {
   let sizeToast = null, sizeText = null;
   function size(p) {
     p = Math.max(80, Math.min(150, p)); const same = p === P.size; P.size = p; if (sizeText) sizeText.textContent = p + ' %';
-    if (sizeToast) sizeToast.el.remove(); said = ''; sizeToast = toast(`Text size ${p} %`, { ms: 1600 }); if (!same) call('win_size', p);
+    if (sizeToast) sizeToast.el.remove(); said = ''; sizeToast = toast(`Text size ${p} %`, { ms: 1600 }); if (!same) keepSet('win_size', p);
   }
   const sizeRow = () => {
     sizeText = el('span', 'mute', P.size + ' %'); const b = (t, d, l) => { const x = btn(t, 'small', () => size(d ? P.size + d : 100)); x.title = l; x.setAttribute('aria-label', l); return x; };
@@ -526,19 +531,19 @@ window.Suite = (() => {
       if (e.key === 'Escape' || e.key === 'Tab') return; e.preventDefault(); e.stopImmediatePropagation(); if (e.repeat) return;
       const c = /^(?:Key([A-Z])|Digit(\d)|(F\d+)|(Space))$/.exec(e.code); if (!c) return;
       const k = [e.metaKey && 'Super', e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', c[1] || c[2] || c[3] || c[4]].filter(Boolean).join('+'), r = await call('win_hotkey', k);
-      if (r && r.ok) d.close(k); else q.textContent = r ? `${shown(k)} belongs to another program. Press other keys.` : `${shown(k)} won\u2019t do: it takes two of Win, Ctrl, Alt and Shift, and Ctrl with Alt only together with Win. Press other keys.`;
+      if (r && r.ok) d.close(k); else q.textContent = r ? (r.why === 'taken' ? `${shown(k)} belongs to another program. Press other keys.` : 'The keys couldn\u2019t be saved.') : `${shown(k)} won\u2019t do: it takes two of Win, Ctrl, Alt and Shift, and Ctrl with Alt only together with Win. Press other keys.`;
     };
     addEventListener('keydown', on, true); const k = await d.done; removeEventListener('keydown', on, true); return k;
   }
   function partCards() {
     if (!P) return [];
     const make = () => {
-      const rows = [], flip = (n, f) => async (on) => { const r = await call(n, on); if (f) f(r, on); };
+      const rows = [], flip = (n, f) => async (on) => { const r = await keepSet(n, on); if (f) f(r, on); };
       if (P.stay !== undefined) rows.push(row('Stay beside the clock when closed', toggle(P.stay, flip('win_stay', (r, on) => { P.stay = on; }), 'Stay beside the clock when closed'), 'The X only puts the window away. Off: the X ends the app.'));
       if (P.startup) rows.push(row('Start with Windows', toggle(P.startup.on, flip('win_startup', (r) => { if (r) { P.startup = r; again(); } }), 'Start with Windows'), P.startup.blocked ? 'Windows has this switched off: Task Manager, Startup apps.' : 'Starts quietly: only the icon beside the clock.'));
       if (P.hotkey) {
         const b = btn(shown(P.hotkey.key || P.hotkey.usual), 'small', async () => { const k = await newKey(); if (k) { P.hotkey = { ...P.hotkey, key: k, free: true }; again(); } }); b.title = 'Change the keys';
-        rows.push(row('Show and hide from anywhere', [b, toggle(!!P.hotkey.key, async (on) => { const k = on ? P.hotkey.usual : '', r = await call('win_hotkey', k); if (r && r.ok) P.hotkey = { ...P.hotkey, key: k, free: true }; else toast('Another program uses these keys.', { kind: 'warn' }); again(); }, 'Show and hide from anywhere')], P.hotkey.key && !P.hotkey.free ? 'Another program uses these keys. Choose others.' : 'Works in every program, except while one fills the screen.'));
+        rows.push(row('Show and hide from anywhere', [b, toggle(!!P.hotkey.key, async (on) => { const k = on ? P.hotkey.usual : '', r = await call('win_hotkey', k); if (r && r.ok) P.hotkey = { ...P.hotkey, key: k, free: true }; else toast(r && r.why === 'taken' ? 'Another program uses these keys.' : 'These keys couldn\u2019t be changed.', { kind: 'warn' }); again(); }, 'Show and hide from anywhere')], P.hotkey.key && !P.hotkey.free ? 'Another program uses these keys. Choose others.' : 'Works in every program, except while one fills the screen.'));
       }
       if (P.words !== undefined) rows.push(row('Mark misspelled words', toggle(P.words, flip('win_spelling', (r, on) => { P.words = on; }), 'Mark misspelled words'), 'With a word list on this PC. Right-click a marked word for help.'));
       return rows.length ? card('This app', rows) : el('i');

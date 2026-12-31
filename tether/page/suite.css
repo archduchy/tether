@@ -211,6 +211,10 @@ table.sheet{border-collapse:collapse;width:100%;font-size:13.5px;background:var(
 .menu .item.danger{color:var(--badfg)}
 .menu .item[aria-disabled=true]{opacity:.45}
 .menu .hl{position:absolute;z-index:0;left:0;top:0;border-radius:8px;pointer-events:none;background:var(--menuh);transition:transform var(--oa-t-warp) var(--oa-ease)}
+.menu .more{position:sticky;z-index:2;flex:none;height:0;margin-bottom:-1px;pointer-events:none;opacity:0;transition:opacity .12s}
+.menu .more.on{opacity:1}.menu .more.up{top:0}.menu .more.down{bottom:0;margin:-1px 0 0}
+.menu .more .ic{position:absolute;left:50%;width:14px;height:14px;padding:2px;margin-left:-9px;border-radius:9px;background:var(--card);color:var(--mute);box-shadow:0 0 0 1px var(--menuh)}
+.menu .more.up .ic{top:0;transform:rotate(180deg)}.menu .more.down .ic{bottom:0}
 .menu hr{border:0;border-top:1px solid var(--menuh);margin:4px 8px;width:calc(100% - 16px)}
 .menu .head{padding:6px 10px 3px 8px;font-size:11.5px;color:var(--mute)}
 

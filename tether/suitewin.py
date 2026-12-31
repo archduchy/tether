@@ -179,6 +179,17 @@ def _browse(log, url: str) -> None:
         log(f"a link could not be opened: {shellwin._kind(e)}")
 
 
+class STARTUP(ctypes.Structure):
+    _fields_ = [("cb", W.DWORD), ("names", ctypes.c_void_p * 3), ("sizes", W.DWORD * 7), ("flags", W.DWORD), ("show", W.WORD), ("more", W.WORD), ("rest", ctypes.c_void_p * 4)]
+
+
+def _low() -> bool:
+    """Was this app started with "Run: Minimized" (a shortcut's setting)? Then its window waits on the taskbar and takes no focus."""
+    s = STARTUP(cb=ctypes.sizeof(STARTUP))
+    ctypes.WinDLL("kernel32").GetStartupInfoW(ctypes.byref(s))
+    return bool(s.flags & 1) and s.show in (2, 6, 7)  # STARTF_USESHOWWINDOW; the three ways to say minimized
+
+
 def _px(v) -> bool:
     return type(v) is int and 0 <= v <= 100_000
 
@@ -289,11 +300,13 @@ class Window:
             return getattr(api, name)(*args)
         saved, self.lost = self.place(), ""
         self.max_after = bool(self.hidden and saved and saved["max"])
+        low = _low() and not self.hidden
+        self.max_later = bool(low and saved and saved["max"])  # waits on the taskbar, and will be large when it is opened from there
         sh = self.shell = shellwin.Shell(log=self.log, on_call=call, on_closing=self._closing, on_event=self._event, guard=guard,
                                          in_order=lambda name, args: name in ("win_theme", "win_motion") or (name in extra.saves if extra and name in extra.names else self.in_order(name, args)))
         self._end_lock, self._end_done = threading.Lock(), False
         sh.open({"title": self.title, "app_id": self.app_id, "origin": origin, "html": html, "url": url, "width": size[0],
-                 "height": size[1], "min": list(min_size), "back": BACK[self.theme], "api": names, "local": list(local_api), "hidden": self.hidden,
+                 "height": size[1], "min": list(min_size), "back": BACK[self.theme], "api": names, "local": list(local_api), "hidden": self.hidden, **({"low": True} if low else {}),
                  "icon": str(icon) if icon else "", "relaunch": relaunch, "messages": [WM_BRING],
                  "place": {"rect": _visible(saved["rect"]), "max": "app" if self.max_after else saved["max"]} if saved else None, **more},
                 profile or self.data / "window", self.app_id)
@@ -342,6 +355,8 @@ class Window:
             self.forward()
         elif ev == "minimize":
             self._stage_cancel("minimize")
+        elif ev in ("restore", "maximize"):
+            self.max_later = False
         elif ev in ("full", "unfull"):
             self.full.on = ev == "full"
             self.tint()
@@ -349,6 +364,8 @@ class Window:
             threading.Thread(target=self._session_end, name="session-end", daemon=True).start()
         elif ev in ("page-gone", "load-failed", "stuck", "bad-line", "end-class"):
             self.log(f"window: {m}")
+        elif ev == "note":
+            self.log(f"window: {m.get('text')}")
         if self.more:
             self.more.event(m)
         self.window_event(m)
@@ -465,7 +482,7 @@ class Window:
         if wp:  # closed in full screen: the place from before it
             r = wp.normal
             if self._write("window.json", {"rect": [r.left, r.top, r.right, r.bottom],
-                                           "max": wp.show == 3 or (wp.show == 2 and bool(wp.flags & 2))}) is False:
+                                           "max": wp.show == 3 or (wp.show == 2 and (self.max_later or bool(wp.flags & 2)))}) is False:
                 self.log("the window's place was not saved")
         else:
             self.log("the window's place can't be read and was not saved")
