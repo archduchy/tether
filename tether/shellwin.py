@@ -35,7 +35,8 @@ STALL_LIMIT = 30.0  # a message the window program does not take: it hangs and i
 GUARD_LIMIT = 5.0   # no answer from guard: the request is refused
 CLOSE_WAIT = 3.0    # the window stays this long for calls that still run
 CALL_LIMIT = 8.0    # and the app this long after it
-END_LIMIT = 30.0    # for the window program to end, Windows' clearing it away included
+END_LIMIT = 90.0    # for the window program to end. It waits until Windows has cleared its graphics process away: long on a full PC
+ALONE_LIMIT = 30.0  # of that with no helper left to wait for: then it hangs
 KILL_LIMIT = 10.0   # and this long after it was stopped
 LOST_LIMIT = 1.0    # the same when it ended by itself or hangs: it puts nothing away any more
 LOOK_EVERY = 0.5    # how often it is checked that the window is still there while its program says nothing
@@ -197,11 +198,10 @@ class Shell:
             self.log(f"window: {self.running} call(s) of the page still running after {CALL_LIMIT:.0f} s, left behind")
         self.line.put(None)
         begun = time.monotonic()
-        limit = END_LIMIT if self.closed or self.leaving else LOST_LIMIT
-        if not self._ended(limit):
+        if not self._ended(END_LIMIT if self.closed or self.leaving else LOST_LIMIT):
             # never stop it before the limit: its page's last change reaches the disk after the pipe's end
             self.laps["stopped"] = 1
-            self.log(f"window: its program had not ended after {limit:.0f} s and was stopped")
+            self.log(f"window: its program had not ended after {time.monotonic() - begun:.0f} s and was stopped")
             self.kill()
             self.job.close()  # its helpers too
             if not self._ended(KILL_LIMIT):
@@ -218,9 +218,12 @@ class Shell:
             _k.SetThreadPriority(me, 0)
 
     def _ends(self, limit: float) -> bool:
-        end = time.monotonic() + limit  # never raise the child's thread priorities: a scanner takes that for malware
+        begun = helped = time.monotonic()  # never raise the child's thread priorities: a scanner takes that for malware
         while self.proc.poll() is None or self.job.active():
-            if time.monotonic() > end:
+            now = time.monotonic()
+            if self.job.active() > 1:
+                helped = now
+            if now - begun > limit or now - helped > ALONE_LIMIT:
                 return False
             time.sleep(0.02)
         return True

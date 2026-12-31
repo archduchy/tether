@@ -14,13 +14,14 @@ import ipaddress
 import json
 import logging
 import math
+import mimetypes
 import os
+import platform
 import re
 import secrets
 import socket
 import ssl
 import struct
-import subprocess
 import sys
 import tempfile
 import threading
@@ -251,6 +252,12 @@ def cant_start(why, text, code=1):
 
 
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # else numpy reserves memory for one thread per processor
+# aiohttp and soundcard ask for the Windows version as they load. Python 3.10 starts a program for that ("ver", 0.3 to 2 s
+# each time); without its answer it takes the number Windows gives this process.
+if hasattr(platform, "_syscmd_ver"):
+    platform._syscmd_ver = lambda system="", release="", version="", supported_platforms=(): (system, release, version)
+# aiohttp also reads every file type in the registry (0.2 to 0.4 s). Python's own list has all that the page's files need.
+mimetypes.MimeTypes.read_windows_registry = lambda self, strict=True: None
 try:
     import cv2
     import mss
@@ -3702,26 +3709,63 @@ def lan_ip():
         s.close()
 
 
+class _Unicast(ctypes.Structure):  # IP_ADAPTER_UNICAST_ADDRESS, as far as it is read
+    pass
+
+
+_Unicast._fields_ = [("length", wt.ULONG), ("flags", wt.DWORD), ("next", ctypes.POINTER(_Unicast)),
+                     ("address", ctypes.POINTER(ctypes.c_ubyte * 8))]  # sockaddr_in: family, port, the 4 bytes
+
+
+class _Adapter(ctypes.Structure):  # IP_ADAPTER_ADDRESSES, as far as it is read
+    pass
+
+
+_Adapter._fields_ = [("length", wt.ULONG), ("index", wt.DWORD), ("next", ctypes.POINTER(_Adapter)), ("id", ctypes.c_char_p),
+                     ("unicast", ctypes.POINTER(_Unicast)), ("lists", ctypes.c_void_p * 3), ("suffix", wt.LPWSTR),
+                     ("description", wt.LPWSTR), ("name", wt.LPWSTR), ("mac", ctypes.c_ubyte * 8), ("mac_length", wt.ULONG),
+                     ("more_flags", wt.ULONG), ("mtu", wt.ULONG), ("type", wt.ULONG), ("status", ctypes.c_int)]
+
+
+def wifi_adapters():
+    """The Wi-Fi adapters that are connected: [(name, [IPv4 address, ...])], in Windows' order."""
+    ask = ctypes.WinDLL("iphlpapi").GetAdaptersAddresses
+    ask.argtypes = (wt.ULONG, wt.ULONG, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(wt.ULONG))
+    size = wt.ULONG(16384)
+    for _ in range(4):  # an adapter that arrives between two calls needs more room again
+        room = ctypes.create_string_buffer(size.value)
+        error = ask(socket.AF_INET, 0x2 | 0x4 | 0x8, None, room, ctypes.byref(size))  # without anycast, multicast, DNS
+        if error != 111:  # ERROR_BUFFER_OVERFLOW
+            break
+    if error == 232:  # ERROR_NO_DATA: no adapter has an address
+        return []
+    if error:
+        raise ctypes.WinError(error)
+    found, at = [], ctypes.cast(room, ctypes.POINTER(_Adapter))
+    while at:
+        a = at.contents
+        if a.type == 71 and a.status == 1:  # IF_TYPE_IEEE80211, IfOperStatusUp
+            ips, one = [], a.unicast
+            while one:
+                ips.append(".".join(map(str, one.contents.address.contents[4:8])))
+                one = one.contents.next
+            found.append((a.name, ips))
+        at = a.next
+    return found
+
+
 def wifi_ip():
     """The Wi-Fi adapter's address: the phone comes in over Wi-Fi even when the PC also has Ethernet."""
     try:
-        out = subprocess.run(["ipconfig"], capture_output=True, text=True, timeout=5).stdout
-    except Exception as e:
+        adapters = wifi_adapters()
+    except OSError as e:
         say_once(f"[!] couldn't ask Windows for the Wi-Fi address ({type(e).__name__})")
         return None
-    wireless = False
-    for line in out.splitlines():
-        if line and not line[0].isspace():
-            name = line.lower()
-            # "Local Area Connection*" adapters are Windows' own hotspot / Wi-Fi Direct, not the home Wi-Fi
-            wireless = name.startswith("wireless lan adapter") and "local area connection*" not in name
-        elif wireless and "IPv4 Address" in line:
-            ip = line.split(":")[-1].strip().split("(")[0].strip()  # drops (Preferred), (Duplicate)...
-            try:
-                addr = ipaddress.ip_address(ip)
-            except ValueError:
-                continue
-            if not addr.is_link_local and not ip.startswith("192.168.137."):  # 137: the Mobile Hotspot range
+    for name, ips in adapters:
+        if "*" in name:  # "Local Area Connection* 2": Windows' own hotspot / Wi-Fi Direct, not the home Wi-Fi
+            continue
+        for ip in ips:
+            if not ipaddress.ip_address(ip).is_link_local and not ip.startswith("192.168.137."):  # 137: the Mobile Hotspot range
                 return ip
     return None
 

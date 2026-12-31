@@ -843,7 +843,7 @@ class First(Temp):
         super().tearDown()
 
     def test_waits_until_the_first_has_ended(self):
-        self.end = 1044.0
+        self.end = 1000 + tw.FREE_SECONDS - 1
         self.assertTrue(self.two.first())
         self.assertEqual(self.boxes, [])
 
@@ -867,7 +867,7 @@ class First(Temp):
 
     def test_says_so_when_it_never_does(self):
         self.assertFalse(self.two.first())
-        self.assertTrue(45 <= self.now[0] - 1000 < 46, self.now[0])
+        self.assertTrue(tw.FREE_SECONDS <= self.now[0] - 1000 < tw.FREE_SECONDS + 1, self.now[0])
         self.assertEqual(len(self.boxes), 1)
         self.assertIn("another start holds the lock", (self.dir / "app.log").read_text(encoding="utf-8"))
 

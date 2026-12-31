@@ -475,6 +475,7 @@ class Stage:
         self.cur: dict | None = None  # the log entry of the run in progress
         self.hand = None              # (seq, perf_counter) once on_end was called
         self.handed_at = None         # perf_counter when the UI thread uncloaked
+        self.missing = ("", "")       # why begin() had no picture, and the figures
         self.hand_flushes = 0
         self.check_pixels = hidden    # the self-test reads the stage's own picture back at the hand-over
         self.started = threading.Event()
@@ -945,9 +946,10 @@ class Stage:
         self.T_old, self.T_new = self.T_new, self.T_old
 
     # ---- called from suitewin.py
-    def begin(self, app: int, seq: int, why: str) -> bool:
+    def begin(self, app: int, seq: int, why: str) -> bool | None:
         """UI thread, just before the cloak. Fresh: picture of the app now, stage up on the old rect, one composition.
-        During a run: re-aim it (no waiting). False: no stage (the cloak alone)."""
+        During a run: re-aim it (no waiting). False: no stage (the cloak alone). None: there was no picture of the app; the
+        caller tries again, or says so with no_picture()."""
         if not self.ok:
             return False
         self.app = app
@@ -988,15 +990,15 @@ class Stage:
         r0 = client_rect(app)
         pic, ms = snapshot(app)
         if pic is None or r0 is None:
-            self._note("old picture", "Windows gave none")
-            return False
+            self.missing = ("Windows gave none", "")
+            return None
         st = pic.stats()
         want = (r0[2] - r0[0], r0[3] - r0[1])
         if st["blank"] or (pic.w, pic.h) != want:
             pic.free()
-            self._note("old picture", "it was blank" if st["blank"] else "it had another size", f" ({pic.w} x {pic.h}, the window {want[0]} x {want[1]})")
+            self.missing = ("it was blank" if st["blank"] else "it had another size", f" ({pic.w} x {pic.h}, the window {want[0]} x {want[1]})")
             self.log.append({"seq": seq, "why": why, "end": "blank-snapshot", "snapMs": round(ms, 1), "snap": st})
-            return False
+            return None
         a = _api()
 
         def up():
@@ -1036,6 +1038,10 @@ class Stage:
                 self._failed("putting the stage away", exc2)
             return False
         return True
+
+    def no_picture(self) -> None:
+        """The window is there and begin() found no picture of it: a line in the app's log."""
+        self._note("old picture", *self.missing)
 
     def moved(self, seq: int, r1) -> None:
         """UI thread: the switch has given the window its new size (r1, client rect in screen pixels)."""

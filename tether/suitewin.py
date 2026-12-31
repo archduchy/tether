@@ -33,6 +33,11 @@ BACK = {"dark": "#111115", "light": "#f5f5f7"}  # the first colour painted: the 
 FRAME = {"dark": (0x000C0A0A, 0x00332A2A, 0x00F5F1F1), "light": (0x00F7F5F5, 0x00D6D1D1, 0x001F1D1D)}
 WM_BRING = 0x8053  # a second start asks the first one's window to come forward
 REVEAL_TIMEOUT = 1.0  # seconds: the window is shown again anyway if the page never reports a frame
+DRAWN_LIMIT = 2.0  # seconds a size switch waits for a new window's first frame; after that it goes without its morph
+DRAWN_FRAMES = 4  # frames in a row of one size: the first of them is through the graphics program by then
+DRAWN = """new Promise((done) => { let last = '', n = 0; const look = () => { const now = [innerWidth, innerHeight, devicePixelRatio];
+n = now.join() === last ? n + 1 : 1; last = now.join(); if (n === %d) done(now); else requestAnimationFrame(look); };
+requestAnimationFrame(look); })""" % DRAWN_FRAMES
 FIRST_OUT = 0x300  # Windows ends this program before the window program (0x280), so its window is still there to be read
 PLAIN = ("win_state", "win_min", "win_zoom", "win_close", "win_fullscreen")  # messages without arguments
 
@@ -188,6 +193,7 @@ class _Full:
         self.lock = threading.Lock()
         self.turn = threading.Lock()  # one size switch is ordered at a time
         self.stage: winmotion.Stage | None = None
+        self.drawn = False  # the page's first frame is through the graphics program
         self.path = None
         self.log: collections.deque = collections.deque(maxlen=64)
 
@@ -341,7 +347,7 @@ class Window:
             self.tint()
         elif ev == "session-end":  # the window was told first
             threading.Thread(target=self._session_end, name="session-end", daemon=True).start()
-        elif ev in ("page-gone", "load-failed", "stuck", "bad-line"):
+        elif ev in ("page-gone", "load-failed", "stuck", "bad-line", "end-class"):
             self.log(f"window: {m}")
         if self.more:
             self.more.event(m)
@@ -466,18 +472,29 @@ class Window:
 
     # ---- size switches that morph --------------------------------------------------------------------------------------
     def _switch(self, why: str) -> dict:
-        """fs-in, fs-out, max or restore, asked for by the page. Any thread but the reader."""
+        """full or zoom, asked for by the page (or fs-in, fs-out, max, restore). Any thread but the reader."""
         fs, sh = self.full, self.shell
         with fs.turn:
             if _u.IsIconic(self.hwnd):
                 return {"ok": False}
+            drawn = self._drawn()
+            if self._off_screen():  # minimized or closed while it waited
+                return {"ok": False}
+            if why == "zoom" and not fs.on:  # there or back is settled here: an earlier click's switch has ended by now
+                why = "restore" if _u.IsZoomed(self.hwnd) else "max"
+            elif why in ("full", "zoom"):
+                why = "fs-out" if fs.on else "fs-in"
             before = _placement(self.hwnd)
             with fs.lock:
                 fs.seq += 1
                 seq, fs.hidden = fs.seq, True
-            staged = ok = False
+            staged = ok = off = False
             try:
-                staged = self._stage_begin(seq, why)
+                staged = self._stage_begin(seq, why, drawn)
+                if off := not staged and self._off_screen():  # minimized or closed while its picture was taken
+                    with fs.lock:
+                        fs.hidden = False
+                    return {"ok": False}
                 sh.do("see", on=False)
                 if why == "fs-in":
                     fs.place = before
@@ -494,8 +511,9 @@ class Window:
             except Exception:
                 self.log(traceback.format_exc())
             finally:
-                fs.log.append({"ev": "cloak", "why": why, "seq": seq, "t": time.time() * 1000, "stage": staged, "path": fs.path})
-                self._size_moved(seq)
+                if not off:
+                    fs.log.append({"ev": "cloak", "why": why, "seq": seq, "t": time.time() * 1000, "stage": staged, "path": fs.path})
+                    self._size_moved(seq)
         return {"ok": ok}
 
     def _size_moved(self, seq: int) -> None:
@@ -528,10 +546,40 @@ class Window:
             fs.stage.revealed(seq, why)
         return True
 
-    def _stage_begin(self, seq: int, why: str) -> bool:
+    def _off_screen(self) -> bool:
+        """Minimized, closing or gone."""
+        return bool(_u.IsIconic(self.hwnd)) or self.shell.leaving or self.shell.gone.is_set()
+
+    def _drawn(self) -> bool:
+        """Waits until a new window's page has drawn the size the window has, so that there is a picture of it to take: the
+        first frame takes the graphics program some 0.4 s. Asked until it has once been so."""
+        fs = self.full
+        if fs.drawn or not (fs.stage and fs.stage.ok):
+            return True
+        end, rc, why, off = time.monotonic() + DRAWN_LIMIT, W.RECT(), "", self.more.slack() if self.more else 2
+        try:
+            while (left := end - time.monotonic()) > 0:
+                w, h, scale = self.shell.js(DRAWN, left)
+                _u.GetClientRect(self.hwnd, ctypes.byref(rc))
+                if abs(w * scale - rc.right) <= off and abs(h * scale - rc.bottom) <= off:
+                    for _ in range(winmotion.READY_FLUSHES):
+                        _dwm.DwmFlush()
+                    fs.drawn = True
+                    return True
+                why = f"its page is {w} x {h} at {scale}, the window {rc.right} x {rc.bottom}"
+        except shellwin.ShellError as e:
+            why = why or str(e)
+        if not self._off_screen():
+            self.shell._once(f"window: a size switch without its morph, the page had not drawn in time: {why}")
+        return False
+
+    def _stage_begin(self, seq: int, why: str, drawn: bool = True) -> bool:
         fs = self.full
         if not (fs.stage and fs.stage.ok):
             fs.path = "cloak: no stage"
+            return False
+        if not drawn:
+            fs.path = "cloak: page not drawn"
             return False
         rects = [(p.normal.left, p.normal.top, p.normal.right, p.normal.bottom)
                  for p in (_placement(self.hwnd), fs.place if fs.on else None) if p]
@@ -540,7 +588,17 @@ class Window:
         if fs.path != "stage":
             fs.stage.cancel("mixed-dpi")
             return False
-        return fs.stage.begin(self.hwnd, seq, why)
+        if (began := fs.stage.begin(self.hwnd, seq, why)) is not None:
+            return began
+        fs.path, fs.drawn = "cloak: no picture", False  # the page's frame of this size is not through the graphics program yet
+        if self._off_screen() or not self._drawn() or self._off_screen():
+            return False
+        if (began := fs.stage.begin(self.hwnd, seq, why)) is not None:
+            fs.path = "stage"
+            return began
+        if not self._off_screen():
+            fs.stage.no_picture()
+        return False
 
     def _stage_end(self, seq: int) -> None:
         """Stage thread: its last picture covers the new place; the window is shown under it."""
@@ -600,13 +658,10 @@ class WinApi:
         return {"ok": self._win.shell.post("min")}
 
     def win_zoom(self):
-        w = self._win
-        if w.full.on:  # the green button leaves full screen first
-            return w._switch("fs-out")
-        return w._switch("restore" if _u.IsZoomed(w.hwnd) else "max")
+        return self._win._switch("zoom")  # in full screen the green button leaves that first
 
     def win_fullscreen(self):
-        return self._win._switch("fs-out" if self._win.full.on else "fs-in")
+        return self._win._switch("full")
 
     def win_close(self):
         return {"ok": self._win.shell.post("close", **({"hand": True} if self._win.more else {}))}

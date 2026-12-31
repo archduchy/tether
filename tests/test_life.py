@@ -1112,6 +1112,37 @@ class Startup(Case):
             self.assertIn("isn't on any network", self.out.getvalue())
             self.assertNotIn("Open:", self.out.getvalue())
 
+    def test_the_wifi_address(self):
+        def ip(*adapters):
+            with mock.patch.object(S, "wifi_adapters", lambda: list(adapters)):
+                return S.wifi_ip()
+        self.assertEqual(ip(("Wi-Fi 3", ["192.168.1.5"])), "192.168.1.5")
+        self.assertIsNone(ip())
+        self.assertIsNone(ip(("Wi-Fi", []), ("Wi-Fi 2", ["169.254.7.7"]), ("Wi-Fi 4", ["192.168.137.1"]),
+                             ("Local Area Connection* 2", ["192.168.1.9"])))  # no address of the home Wi-Fi
+        self.assertEqual(ip(("Local Area Connection* 2", ["192.168.1.9"]), ("Wi-Fi", ["169.254.7.7", "192.168.1.6"])), "192.168.1.6")
+        with mock.patch.object(S, "wifi_adapters", mock.Mock(side_effect=OSError(5, "no"))):
+            self.assertIsNone(S.wifi_ip())
+        self.assertIn("couldn't ask Windows for the Wi-Fi address", self.out.getvalue())
+        known = {i for _, ips in S.wifi_adapters() for i in ips}  # what Windows really says
+        self.assertLessEqual({i for i in known if not i.startswith("169.254.")}, set(S.other_ips(None)))
+
+    def test_loading_starts_no_program(self):
+        """aiohttp and soundcard each make Python 3.10 start one, which held up every start for up to 2 s."""
+        code = ("import subprocess as s, sys; real = s.Popen.__init__\n"
+                "def init(self, args, *a, **k): print('started:', args); real(self, args, *a, **k)\n"
+                "s.Popen.__init__ = init\n"
+                "import server, platform\n"
+                "print('version', platform.win32_ver()[1] == '%d.%d.%d' % sys.getwindowsversion().platform_version)\n"
+                "print('files', [server.web.FileResponse(server.HERE / 'static' / n) and\n"
+                "      __import__('aiohttp.web_fileresponse').web_fileresponse.CONTENT_TYPES.guess_type(n)[0]\n"
+                "      for n in ('app.js', 'app.css', 'index.html', 'manifest.json', 'awake.mp4', 'icon-180-2.png')])")
+        out = subprocess.run([sys.executable, "-B", "-c", code], cwd=CODE, capture_output=True, text=True, timeout=120, **HIDDEN)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertNotIn("started:", out.stdout)
+        self.assertIn("version True", out.stdout)
+        self.assertIn("files ['application/javascript', 'text/css', 'text/html', 'application/json', 'video/mp4', 'image/png']", out.stdout)
+
     async def test_the_wifi_joins_later(self):  # 31
         net = {"all": ["10.10.10.4"], "wifi": None}
         made, tls = [], mock.Mock()
