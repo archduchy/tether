@@ -395,7 +395,7 @@ function css(sel, prop) {
 }
 test('87, 91, 92, 93, 96: safe areas, the pushed page and page gestures in app.css', () => {
   assert.match(css('#stage', 'top'), /--vtop/);
-  assert.match(css('#status', 'top'), /--vtop/);
+  assert.match(css('#top', 'top'), /--vtop/);
   assert.match(css('.rail .sheet', 'top'), /--vtop/);
   assert.match(css('#stage', 'right'), /max\(var\(--right\), var\(--sr\)\)/);
   assert.match(css('.rail .sheet', 'right'), /max\(var\(--right\), var\(--sr\)\)/);
@@ -403,6 +403,14 @@ test('87, 91, 92, 93, 96: safe areas, the pushed page and page gestures in app.c
   for (const [sel, want] of [['#dock', 'none'], ['.tool', 'none'], ['#clicks', 'none'], ['#strip', 'pan-x'], ['#strip .cap', 'pan-x'], ['.sheet', 'pan-y']])
     assert.equal(css(sel, 'touch-action'), want, sel);
   assert.equal(css('#kb', 'top'), '0');
+});
+test('upright, Keys and Settings leave the picture in sight, and the help folds open under short heads', async () => {
+  assert.ok(parseFloat(/min\((\d+)vh/.exec(css('.sheet', 'max-height'))[1]) <= 55);
+  const app = await launch();
+  for (const id of ['#keys', '#more', '#send']) assert.ok(!app.$(id).classList.contains('tall'), id);
+  const folds = app.document.querySelectorAll('#help details');
+  assert.deepEqual(folds.map(d => d.querySelector('summary').textContent), ['Touching the picture', 'Trackpad', 'Keys', 'Sending and getting', 'Sound', 'Trouble']);
+  assert.deepEqual(folds.map(d => d.hasAttribute('open')), [true, false, false, false, false, false]);
 });
 test('102: what a thumb has to hit is 44 px', () => {
   const tall = sel => Math.max(...['height', 'min-height'].map(p => parseFloat(css(sel, p)) || 0));

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 const SET = 'D:/claude/design app/open-pencil/node_modules/@iconify-json/lucide/icons.json';   // the Lucide set Emboss has installed
 const L = JSON.parse(fs.readFileSync(SET, 'utf8')).icons;
 const MAP = { tap: 'pointer', pad: 'touchpad', kbd: 'keyboard', kbdown: 'keyboard-off', chevup: 'chevron-up', warn: 'triangle-exclamation-point',
-  help: 'circle-question-mark', fit: 'zoom-out', exit: 'log-out', send: 'send', wins: 'app-window', copy: 'copy', paste: 'clipboard-paste', shot: 'camera',
+  help: 'circle-question-mark', fit: 'zoom-out', zoom: 'zoom-in', exit: 'log-out', send: 'send', wins: 'app-window', copy: 'copy', paste: 'clipboard-paste', shot: 'camera',
   prevtrack: 'skip-back', nexttrack: 'skip-forward', screenoff: 'monitor-off', moon: 'moon', erase: 'delete', taste: 'thumbs-up', undo: 'undo-2' };
 const n = x => String(+(+x).toFixed(3));
 function paths(name) {   // as work/icons/make-lucide.mjs does it: every shape as a path

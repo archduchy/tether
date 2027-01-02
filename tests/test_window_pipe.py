@@ -92,6 +92,8 @@ if "taken" in wants:  # 8765 belongs to another program; the next one is really 
     socket.socket = Socket
 sys.argv = [script, *sys.argv[4:]]
 sys.path.insert(0, os.path.dirname(script))
+from tether import message
+message.Messages.show = lambda self, text: print("MESSAGE: " + text, flush=True)  # never a real one on the owner's screen
 runpy.run_path(script, run_name="__main__")
 ''' % PORT
 
@@ -112,14 +114,17 @@ time.sleep(120)
 class Server:
     """The process, its pipes and what came out of them."""
 
-    def __init__(self, *args, wants="", listen=True, port=True, window=True, env=None, through=False, code=STAGING):
-        """through: a process of its own starts it as the window does (tether.child) and hands on what it says.
+    def __init__(self, *args, wants="", listen=True, port=True, window=True, env=None, through=False, code=STAGING, agreed=True):
+        """agreed: the window has had its yes, and says where it keeps it. through: a process of its own starts it as the window does (tether.child) and hands on what it says.
         code: the folder Tether is in."""
         self.folder = Path(tempfile.mkdtemp(prefix="pr_window_"))
         self.record = self.folder / "input.txt"
         shim = self.folder / "shim.py"
         shim.write_text(SHIM)
-        args = (*(["--window"] if window else []), *(["--port", str(PORT)] if port else []), *args)
+        yes = self.folder / "agreed.json"
+        if agreed:
+            yes.write_text('{"agreed": true}')
+        args = (*(["--window", "--agreed", str(yes)] if window else []), *(["--port", str(PORT)] if port else []), *args)
         command = [sys.executable, str(shim), wants, str(self.record), str(code / "server.py"), *args]
         if through:
             command = [sys.executable, "-B", "-c", THROUGH, *command]
@@ -299,7 +304,12 @@ class Real(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([p["name"] for p in m["list"]], ["iPhone", "Android"])
         await ws.close()
         await self.wait(s, "phones", test=lambda m: [p["name"] for p in m["list"]] == ["Android"])
-        await self.wait(s, "phones", test=lambda m: m["away"] == 1)  # the iPhone is still signed in
+        m = await self.wait(s, "phones", test=lambda m: m["away"] == 1)  # the iPhone is still signed in
+        (gone,) = m["absent"]
+        self.assertEqual((gone["id"], gone["name"], gone["ip"]), (one["id"], "iPhone", "127.0.0.1"))
+        self.assertTrue(one["since"] <= gone["since"] <= time.time() + 1)
+        self.assertEqual([m["t"] for m in s.got].count("arrived"), 2)  # each of the two, once
+        self.assertNotIn("guard", [m["t"] for m in s.got], "only said when something is wrong")
         self.assertEqual([m["t"] for m in s.got].count("codes"), 0)  # nothing was disconnected by the junk
 
         s.do({"do": "stop"})
@@ -344,6 +354,18 @@ class Real(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ws2.closed)
         self.assertEqual(await self.login(phone, pin=new["pin"]), 200)
 
+        ws = await self.connect(phone)
+        await self.wait(s, "phones", seen, test=lambda m: len(m["list"]) == 2)
+        await ws.close()
+        m = await self.wait(s, "phones", seen, test=lambda m: m["absent"])
+        s.do({"do": "disconnect", "id": m["absent"][0]["id"]})  # also one that is away
+        now = await self.wait(s, "codes", s.got.index(m))
+        self.assertNotEqual(now["pin"], new["pin"])
+        async with phone.get(self.url + "/api/check") as r:
+            self.assertFalse((await r.json())["ok"])
+        self.assertEqual((await self.wait(s, "phones", s.got.index(now)))["absent"], [])
+        self.assertEqual(await self.login(phone, pin=now["pin"]), 200)
+        seen = len(s.got)
         await self.connect(phone)
         await self.wait(s, "phones", seen, test=lambda m: len(m["list"]) == 2)
         seen = len(s.got)
@@ -508,7 +530,7 @@ class Real(unittest.IsolatedAsyncioTestCase):
         os.close(handle)
         self.addCleanup(os.unlink, nowhere)
         await self.fails("cert_read", "--view-only", "--ip", "127.0.0.1", env={"PHONEREMOTE_TEST_CERTS": nowhere})
-        self.assertNotIn("48210735", await self.fails("other", *view, "--pin", "48210735"))
+        await self.fails("other", *view, "--pin", "48210735")  # there is none any more
         await self.fails("other", *view, "--nonsense")
 
     async def test_another_port(self):
@@ -520,6 +542,7 @@ class Real(unittest.IsolatedAsyncioTestCase):
 
     async def test_without_window_nothing_changes(self):
         s = self.server("--http", "--view-only", "--ip", "127.0.0.1", window=False)
+        s.p.stdin.write(b"Yes\r\n")  # the question before the first time
         s.p.stdin.close()  # the .bat's console has nothing to do with it
         end = time.monotonic() + 60
         while b"Capture:" not in b"".join(s.raw):
@@ -530,7 +553,35 @@ class Real(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Close this window to stop", said)
         await asyncio.sleep(1)
         self.assertIsNone(s.p.poll())
+        self.assertLess(said.index(S.consent.YES), said.index("PIN:   "), "asked before any code is there")
+        self.assertNotIn("MESSAGE", said)
         self.assertEqual(await self.login(self.phone(), pin=pin), 200)
+        end = time.monotonic() + 10
+        while (b"MESSAGE: " + S.message.CONNECTED.encode()) not in b"".join(s.raw):
+            self.assertLess(time.monotonic(), end, "whoever is at the PC isn't told")
+            await asyncio.sleep(0.05)
+        self.assertTrue(json.loads((s.folder / "certs.agreed.json").read_text())["agreed"])
+
+    async def test_with_the_window_it_wants_to_see_the_yes(self):
+        s = self.server("--http", "--view-only", "--ip", "127.0.0.1", agreed=False)
+        self.assertEqual((await self.wait(s, "fail"))["why"], "not_agreed")
+        self.assertEqual(s.p.wait(20), 1)
+        self.assertEqual([m["t"] for m in s.got], ["fail"], "no code, no QR code")
+        self.assertFalse((s.folder / "certs").exists())
+
+    async def test_without_window_only_a_yes_turns_it_on(self):
+        for said in (b"no\r\n", b"\r\n", b""):
+            s = self.server("--http", "--view-only", "--ip", "127.0.0.1", window=False)
+            s.p.stdin.write(said)
+            s.p.stdin.close()
+            self.assertEqual(s.p.wait(60), 0)
+            for t in s.threads:
+                t.join(5)
+            text = b"".join(s.raw).decode()
+            self.assertIn("Tether stays off.", text)
+            self.assertIn("is a crime in many countries", " ".join(text.split()))
+            self.assertNotIn("PIN:", text)
+            self.assertFalse((s.folder / "certs.agreed.json").exists() or (s.folder / "certs").exists())
 
     # ---- a friend's PC: Tether in a folder of its own, with or without the folder Overarch beside it
     async def told(self, apps, *paths):

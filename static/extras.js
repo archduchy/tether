@@ -24,6 +24,7 @@
     elsewhere: 'No window in front on any screen', cannot_sleep: 'This PC cannot sleep', power_failed: 'Windows refused that',
     too_big: 'Larger than 2 GB', disk_full: "The PC's disk is full", cannot_save: 'The PC could not save the file',
     cannot_open: 'The PC could not open the folder', cut_off: 'The connection broke off', windows_error: 'Windows refused that',
+    late: "That reached the PC too late, so it wasn't done. Try again.",
     no_taste: 'Taste needs Overarch 2.0.0 on the PC', no_board: 'That is no longer there',
   };
   const words = e => (e && e.code === 'refused' && e.text) || TROUBLE[e && e.code] || 'That did not work. Try again.';
@@ -32,7 +33,7 @@
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), ms);
     let ok = false, got;
     try {
-      const res = await fetch('pc/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: stop.signal });
+      const res = await fetch('pc/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Page-Time': pressTime() }, body: JSON.stringify(body), signal: stop.signal });
       ok = res.ok;
       got = ok && blob ? await res.blob() : await res.json().catch(e => { console.warn('answer:', e); return {}; });
     } catch (e) { got = { error: 'offline' }; ok = false; }
@@ -106,7 +107,7 @@
       return put(b, true, false, t);
     }, () => { if (mine === asks) notify('Not pasted'); });   // the bubble was closed
   }
-  $('fromBtn').textContent = 'From ' + PHONE;
+  $('fromBtn').textContent = 'Paste from ' + PHONE;
   $('stripPaste').setAttribute('aria-label', 'Paste from ' + PHONE);
   for (const id of ['fromBtn', 'stripPaste']) $(id).onclick = e => fromPhone(e.currentTarget);
 
@@ -234,6 +235,7 @@
     if (u.state === 'go') { u.state = 'stopped'; u.x.abort(); return; }   // onabort goes on with the next one
     if (u.state === 'wait') { u.state = 'stopped'; drawUp(u); return pump(); }
     if (u.why === 'too_big') { u.li.remove(); ups = ups.filter(x => x !== u); return; }
+    if (cutOff()) return missed();
     Object.assign(u, { state: 'wait', why: '', sent: 0, tries: 0, odd: false });
     if (!batch.includes(u)) batch.push(u);
     drawUp(u); pump();
@@ -321,7 +323,7 @@
       const title = w.title || w.name || 'Window';
       go.append(el('b', '', title), el('small', '', [w.name !== title && w.name, state].filter(Boolean).join(' · ')));
       if (w.active) li.className = 'front';
-      see.appendChild(icon('full')); see.setAttribute('aria-label', 'Zoom to ' + title);
+      see.appendChild(icon('zoom')); see.setAttribute('aria-label', 'Zoom to ' + title);
       go.onclick = () => raise(go, w, false); see.onclick = () => raise(see, w, true);
       li.append(go, see); $('winList').appendChild(li);
     }
@@ -485,7 +487,7 @@
     const pcOn = able(), view = viewer();
     $('sendBtn').hidden = !pcOn && !view;
     setIcon($('sendBtn'), view ? 'shot' : 'send'); drawTotal();
-    $('sendTitle').textContent = view ? 'Screenshot' : 'Send'; $('send').setAttribute('aria-label', view ? 'Screenshot' : 'Send');
+    $('sendTitle').textContent = view ? 'Screenshot' : 'Send and get'; $('send').setAttribute('aria-label', view ? 'Screenshot' : 'Send and get');
     for (const id of ['textGroup', 'fromTitle', 'clipBtn', 'fileGroup']) $(id).hidden = !pcOn;
     $('winBtn').hidden = $('powerGroup').hidden = !pcOn;
     $('fromBtn').hidden = $('stripPaste').hidden = !canRead();

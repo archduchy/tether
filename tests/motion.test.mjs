@@ -226,7 +226,7 @@ test('toasts: one at a time, next to the pill, gone by themselves; trouble comes
   app.get("notify('Saved', 'ok')"); await app.run(3390); assert.equal(app.get("Motion.isOn($('toast'))"), true);
   await app.run(500); assert.ok(toast.hidden);
   app.get("notify('Saved', 'ok')"); app.pc.up = false; app.ws.end();
-  assert.equal(app.get("Motion.isOn($('toast'))"), false); assert.equal(pill.textContent, 'Disconnected. Reconnecting…'); assert.equal(app.state, 'wait');
+  assert.equal(app.get("Motion.isOn($('toast'))"), false); assert.equal(pill.textContent, 'Not connected. Trying again…'); assert.equal(app.state, 'wait');
 });
 
 test('the scroll strip lights up under a thumb, and only then', async () => {
@@ -289,7 +289,7 @@ test('no focus ring after a touch, one after Tab', async () => {
   assert.equal(touched(), true);
   await app.fire('document', 'keydown', { key: 'a' }); assert.equal(touched(), true);
   await app.fire('document', 'keydown', { key: 'Tab' }); assert.equal(touched(), false);
-  assert.match(css(), /:root\.bym :is\(button, a\):focus-visible \{ outline:0; \}/);
+  assert.match(css(), /:root\.bym :is\(button, a, summary\):focus-visible \{ outline:0; \}/);
 });
 test('app.css: nothing blurs the picture, every token exists, motion can be switched off', () => {
   const t = css();

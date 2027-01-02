@@ -62,7 +62,7 @@ test('nothing of it shows when the PC has none of it; view only leaves the scree
 test('seven buttons in the dock, each with a name', async () => {
   const app = await launch();
   const tools = app.document.querySelectorAll('#dock .tool').filter(b => !b.hidden);
-  assert.deepEqual(tools.map(b => b.querySelector('span').textContent), ['Tap', 'Type', 'Keys', 'Send', 'Sound', 'Settings', 'Hide']);
+  assert.deepEqual(tools.map(b => b.querySelector('span').textContent), ['Touch', 'Type', 'Keys', 'Send', 'Sound', 'Settings', 'Hide bar']);
   await app.press('#sendBtn');
   assert.equal(app.get('sheet'), 'send'); assert.equal(app.$('#sendBtn').getAttribute('aria-expanded'), 'true');
 });
@@ -105,6 +105,38 @@ test('401 leads to the sign-in page, a dead network says so', async () => {
   const off = await launch({ pc: { 'clipboard/get': () => { throw new Error('no network'); } } });
   await off.press('#sendBtn'); await off.press('#clipBtn'); await off.run(50);
   assert.match(off.status, /Cannot reach the PC/);
+});
+test('Send says which way: two heads, whole names on the buttons, and no old name of Tether', async () => {
+  const app = await launch(); await app.press('#sendBtn');
+  assert.equal(app.$('#sendTitle').textContent, 'Send and get');
+  assert.deepEqual(app.document.querySelectorAll('#send h3').filter(h => h.shown).map(h => h.textContent), ['To the PC', 'From the PC']);
+  const at = id => app.document.querySelectorAll('#send .group, #send button').findIndex(n => n.id === id);
+  assert.ok(at('fileBtn') < at('clipBtn'), 'files go to the PC: above what comes from it');
+  assert.deepEqual(['#fileBtn', '#folderBtn', '#fromBtn'].map(b => app.$(b).textContent), ['Choose photos or files', 'Open the folder on the PC', 'Paste from iPhone']);
+  assert.match(app.$('#fileGroup .note').textContent, /Tether's folder in Downloads on the PC/); assert.doesNotMatch(app.$('#send').textContent, /PhoneRemote/);
+  await app.press('#keysBtn'); await app.press('#winBtn'); await app.run(50);
+  assert.equal(app.document.querySelectorAll('#winList .cap use')[0].getAttribute('href'), '#i-zoom');
+});
+test('Keys stand in the order of use', async () => {
+  const app = await launch(); front(app, 'browser', 'Chrome'); await app.press('#keysBtn');
+  assert.deepEqual(app.document.querySelectorAll('#keys h3').filter(h => h.shown).map(h => h.textContent),
+    ['Keys', 'Move', 'Add to the next key or tap', 'Chrome', 'Your shortcuts', 'Shortcuts', 'Sound and media', 'F keys', 'Mouse']);
+  assert.deepEqual(app.document.querySelectorAll('#keys .row.n5 [data-k]').map(b => b.dataset.k), ['esc', 'enter', 'tab', 'backspace', 'delete']);
+});
+test('while the PC is gone Send, Windows and Lock do nothing but say so, now and later; what is written stays', async () => {
+  const MISSED = "That didn't reach the PC and won't be sent later", app = await launch(), note = () => (app.$('#goneNote').shown ? app.$('#goneNote').textContent : '');
+  await app.press('#sendBtn'); await app.type('#sendBox', 'hello'); await choose(app, ['a.jpg', 10]);
+  Xhr.all[0].onerror(); await app.run(10);   // the PC was still there: it can be sent again by hand
+  app.pc.up = false; app.ws.end(1006); await app.run(500);
+  const n = app.asked.length;
+  let picked = 0; app.$('#fileIn').click = () => { picked++; };
+  const try1 = async (b, times = 1) => { app.get('noticeUntil = 0; updateStatus()'); for (let i = 0; i < times; i++) { await app.press(b); await app.run(500); } assert.equal(note(), MISSED, b); };
+  for (const b of ['#pasteBtn', '#pasteEnterBtn', '#putBtn', '#fromBtn', '#clipBtn', '#shotBtn', '#folderBtn', '#fileBtn', '#fileList button']) await try1(b);
+  await app.press('#keysBtn'); await try1('#winBtn'); assert.equal(app.get('sheet'), 'keys');
+  await app.press('#moreBtn'); await try1('[data-power="lock"]', 2);
+  assert.equal(app.$('#sendBox').value, 'hello'); assert.equal(picked, 0);
+  app.pc.up = true; await app.run(30000);
+  assert.equal(app.ws.readyState, 1); assert.deepEqual(app.asked.slice(n).map(q => q.name), []); assert.equal(Xhr.all.length, 1);
 });
 test('writing in Send: the bars make room, the sheet lies on the phone keyboard', async () => {
   const app = await launch({ width: 393, height: 852 });
@@ -413,4 +445,12 @@ test('own shortcuts: only keys the PC knows; damaged or made-up entries in the s
 });
 test('own shortcuts are not there when the PC only lets the phone watch', async () => {
   const app = await launch({ meta: { pc: false, ro: true }, storage: { own: '[{"name":"A","keys":"a"}]' } }); assert.equal(app.$('#ownGroup').hidden, true);
+});
+
+test('a request says when it was made and by which page; one that came too late is told', async () => {
+  const app = await launch({ pc: { power: err('late') } }); await app.press('#moreBtn'); await app.run(600);
+  await app.press('[data-power="lock"]'); await app.run(600); await app.press('[data-power="lock"]'); await app.run(50);
+  const req = app.requests.filter(r => r.url === 'pc/power').at(-1), [page, era, at] = req.headers['X-Page-Time'].split('.');
+  assert.equal(page, app.ws.params.page); assert.equal(era, '0'); assert.equal(Number(at), req.at);
+  assert.equal(app.status, "That reached the PC too late, so it wasn't done. Try again.");
 });

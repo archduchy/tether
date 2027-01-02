@@ -107,7 +107,7 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         for name, value in (("VIEW_ONLY", False), ("PASTE_PAUSE", 0.05), ("POWER_DELAY", 0.05), ("FRONT_EVERY", 0.02)):
             self.enter(mock.patch.object(S, name, value))
         for state in (S.SESSIONS, S.PC_USED, S.CLIENTS, S.OPEN_SOCKETS, S.UNRELEASED, S.LOGINS_IN_FLIGHT, S.LOCKED,
-                      S.FAILS, S.RECENT_FAILS):
+                      S.FAILS, S.RECENT_FAILS, S.PAGE_CLOCKS):
             state.clear()
         self.frame = np.random.default_rng(1).integers(0, 255, (90, 160, 4), np.uint8)
         S.SCREENS[:] = [mock.Mock(rect={"left": i * 160, "top": 0, "width": 160, "height": 90}, next_gdi=0.0,

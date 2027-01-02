@@ -39,6 +39,7 @@ from urllib.parse import urlparse
 import pc_tools
 import taste
 from pc_tools import PcError
+from tether import consent, message
 
 # Physical pixels everywhere, so capture and mouse coordinates agree on scaled (125%, 150%) displays.
 try:
@@ -1380,7 +1381,7 @@ LOCKED = {}        # ip or "all" -> locked until (monotonic)
 RECENT_FAILS = []  # monotonic times of wrong PINs from anyone
 ALL_LOCKS = 0      # how many times everyone has been locked out since the start
 KNOWN_IPS = set()  # devices that have signed in this run: a stranger's guessing never locks them out
-MIN_PIN, MAX_PIN = 6, 256
+MAX_PIN = 256      # so much of what a phone sends as its PIN or key is looked at
 LOGINS_IN_FLIGHT = set()  # ips whose sign-in request is still being read
 # The session cookie's name; main() adds the port and the scheme. Browsers keep one set of cookies for all ports of an
 # address, and a plain HTTP page can't replace an HTTPS cookie.
@@ -1425,8 +1426,85 @@ def allowed_host(req):
         return host == "localhost"
 
 
+# Who may talk to this PC at all: this PC itself, addresses that only exist inside a home, and every network one of this
+# PC's own adapters is on, whatever its addresses look like (some homes have public ones). Everything else comes from
+# outside, for example through a port that is open in the router, and gets nothing, not even the sign-in page.
+AT_HOME = [ipaddress.ip_network(n) for n in (
+    "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "::1/128", "fe80::/10", "fc00::/7")]
+TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
+
+
+def own_networks(adapters):
+    """The networks that adapters() says this PC is on."""
+    found = set()
+    for a in adapters:
+        for ip, length in a["ips"]:
+            at = ipaddress.ip_address(ip)
+            if at.is_unspecified or length < (8 if at.version == 4 else 16):  # no home is that large: Windows has no prefix for it
+                continue
+            if at in TAILSCALE and length == 32 and "tailscale" in a["about"].lower():
+                found.add(TAILSCALE)
+            found.add(ipaddress.ip_network((ip, length), strict=False))
+    return found
+
+
+class Home:
+    """The networks of this PC, and who is let in from them. Read again by watch_network, and before anyone is turned away."""
+    AGAIN = 1  # seconds at least between two readings, and between two words to the window, for someone who is turned away
+
+    def __init__(self):
+        self.own, self.unread, self.read_at, self.outside, self.told_at = set(), False, -math.inf, None, -math.inf
+        self.lock = threading.Lock()
+
+    def read(self):
+        """On any thread, and it never raises. Windows doesn't say: the networks known until now still count, and the window
+        is told."""
+        with self.lock:
+            self.read_at = time.monotonic()
+            try:
+                self.own, self.unread = own_networks(adapters()), False
+            except Exception as e:  # of any kind: it must end neither the start nor watch_network
+                self.unread = True
+                say_once(f"[!] Windows didn't say which networks this PC is on ({type(e).__name__}): for now only phones with a usual "
+                         "home address get in")
+
+    def has(self, address):
+        try:
+            ip = ipaddress.ip_address(str(address).split("%")[0])
+        except ValueError:
+            return False
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        return any(ip in n for n in AT_HOME if n.version == ip.version) or any(ip in n for n in self.own if n.version == ip.version)
+
+    async def lets_in(self, address):
+        if self.has(address):
+            return True
+        if address is None:  # it has left already
+            return False
+        if time.monotonic() - self.read_at >= self.AGAIN:  # the PC may have joined that network just now
+            await asyncio.to_thread(self.read)
+            if self.has(address):
+                return True
+        if self.outside is None:
+            print(f"[!] {address} is outside this PC's home network and was turned away. If that wasn't you: does the router pass "
+                  "this port on from the internet?")
+        if self.outside != address and time.monotonic() - self.told_at >= self.AGAIN:
+            self.outside, self.told_at = address, time.monotonic()
+            self.tell()
+        return False
+
+    def tell(self):
+        if WINDOW:
+            WINDOW.tell_guard()
+
+
+HOME = Home()
+
+
 @web.middleware
 async def host_guard(req, handler):
+    if not await HOME.lets_in(req.remote):
+        raise web.HTTPForbidden(text="Tether only answers on this PC's home network.")
     if not allowed_host(req):
         raise web.HTTPForbidden(text="Open Tether by the address shown in its window.")
     return await handler(req)
@@ -1543,6 +1621,7 @@ async def login(req):
         sid = secrets.token_urlsafe(32)
         SESSIONS[sid] = now + SESSION_HOURS * 3600
         note_device(req, sid)
+        arrived(sid)
         print(f"[+] {ip} signed in" + (" (QR code)" if by_key else ""))
         resp = web.json_response({"ok": True})
         resp.set_cookie(COOKIE, sid, max_age=SESSION_HOURS * 3600, httponly=True, samesite="Strict",
@@ -1813,6 +1892,73 @@ class Picture:
 
 CLIENTS = set()  # the phones connected right now
 
+PRESSES = {"down", "click", "scroll", "key", "combo", "text"}  # not "up": letting go counts however late it comes
+LATE, LATE_PC = 2.0, 5.0  # seconds; /pc: a request may need a connection of its own first, which takes some trips more
+
+
+class PageClock:
+    """How late something from a page is. What was pressed while the Wi-Fi stalls waits in the phone and comes out when the
+    Wi-Fi is back, on a screen nobody was looking at. Every ping and press carries the time on the page's own clock, which
+    says nothing by itself. But the quickest ping of the last minute shows what that clock reads for something that comes
+    straight here, and a press is late by what it took longer than that.
+
+    What belongs together goes together: with the first one that is late everything pressed before that moment is refused,
+    also what is young enough by itself. Else the end of a word and its Enter would land where the refused click didn't go.
+
+    `era`: the page counts up when its clock has jumped (it stands still while some phones sleep). Without a ping since then
+    nothing is known, and nothing is late. What comes from an era before the known one is."""
+    MEMORY = 60  # seconds. Longer than a dead connection lasts; a link that has become slow for good is normal again after it
+
+    def __init__(self):
+        self.era, self.pings = None, deque()  # [(when it came, how far this PC's clock is ahead of the page's), ...], rising
+        self.refused = -math.inf  # what the page's clock read, in seconds, when something was last too old
+
+    def ping(self, at, era):
+        if not _finite(at):
+            return
+        now = clock()
+        ahead = now - at / 1000
+        if era != self.era:
+            self.era, self.refused = era, -math.inf
+            self.pings.clear()
+        while self.pings and self.pings[-1][1] >= ahead:
+            self.pings.pop()
+        self.pings.append((now, ahead))
+        while self.pings[0][0] < now - self.MEMORY:
+            self.pings.popleft()
+
+    def late(self, at, era, most, together=True):
+        """`together`: False for what may take long on its way for its size: it is judged by its own age alone."""
+        if not self.pings or not _finite(at):
+            return False
+        if era != self.era:
+            return type(era) is type(self.era) is int and era < self.era
+        pressed, there = at / 1000, clock() - self.pings[0][1]  # there: what the page's clock reads now
+        if there - pressed > most:
+            self.refused = max(self.refused, there)  # only here: a refusal for going together mustn't bring on the next one
+            return True
+        return together and pressed < self.refused
+
+
+def _finite(n):
+    """A number to reckon with. JSON also has NaN, Infinity and whole numbers that no float can hold."""
+    try:
+        return type(n) in (int, float) and math.isfinite(n)
+    except OverflowError:
+        return False
+
+
+PAGE_CLOCKS = {}  # (session, page) -> its PageClock; kept when the connection ends, as requests may still be under way
+
+
+def page_clock(sid, page):
+    for gone in [k for k in PAGE_CLOCKS if k[0] not in SESSIONS]:
+        del PAGE_CLOCKS[gone]
+    found = PAGE_CLOCKS[sid, page] = PAGE_CLOCKS.pop((sid, page), None) or PageClock()
+    while len(PAGE_CLOCKS) > 200:
+        del PAGE_CLOCKS[next(iter(PAGE_CLOCKS))]  # the one that has been away longest
+    return found
+
 
 class Client:
     BETTER_IN, BETTER_MOST = 10.0, 300.0  # seconds before the first try for a better encoder; at most between two
@@ -1822,6 +1968,7 @@ class Client:
         self.ws = None  # its socket, for messages that don't come from the stream
         self.transport = None  # and the connection under it
         self.page = None     # the page's own id, if it sent one
+        self.page_clock, self.told_late = PageClock(), -math.inf
         self.tasks = []      # what runs for it: video, pointer, held_watch
         self.dead = False    # retired: whatever still arrives from it is ignored
         self.closed = False
@@ -2045,10 +2192,15 @@ class Client:
             self.pause(m["on"] is True)
         elif t == "ping":  # the phone's heartbeat: the answer tells it the PC is alive and how long the trip takes
             n = m.get("n", 0)
-            return {"t": "pong", "n": n if type(n) in (int, float) and math.isfinite(n) else 0}
+            self.page_clock.ping(n, m.get("e"))
+            return {"t": "pong", "n": n if _finite(n) else 0}
         elif t in INPUT_MSGS:
             try:
-                if not VIEW_ONLY:
+                if VIEW_ONLY:
+                    pass
+                elif t in PRESSES and self.page_clock.late(m.get("pt"), m.get("e"), LATE):
+                    self.refuse_late(t, m)
+                else:
                     self.act(t, m)
             finally:  # even a message that was refused has been dealt with: the phone stops waiting for it
                 s = m.get("s")
@@ -2082,6 +2234,15 @@ class Client:
             self.key_requests += 1
             self.force = True
         return None
+
+    def refuse_late(self, t, m):
+        """Not done, and the phone hears it: once for everything that comes out together."""
+        b = m.get("b", "left")
+        if t == "down" and b in BUTTONS and b not in self.held:  # the phone mustn't think it holds something
+            self.tell({"t": "released", "b": b})
+        if clock() - self.told_late >= 0.5:
+            self.told_late = clock()
+            self.tell({"t": "late"})
 
     def act(self, t, m):
         """Mouse and keyboard messages: the only place a phone's message turns into input on this PC."""
@@ -2438,11 +2599,13 @@ async def ws_handler(req):
     print(f"[+] {req.remote} connected ({'watching only' if VIEW_ONLY else 'now controlling this PC'})")
     # No awaits from here to the first message: by then the page's older connection has nothing left to say.
     c, sid = Client(expires), session_id(req)
+    arrived(sid)
     c.ws = ws
     if re.fullmatch("[0-9]{1,3}", req.query.get("mon", "")):
         c.watch(int(req.query["mon"]))  # so a reconnect doesn't show screen 1 first
     if PAGE_ID.fullmatch(req.query.get("page", "")):
         c.page = req.query["page"]
+        c.page_clock = page_clock(sid, c.page)
     CLIENTS.add(c)
     if c.page:
         # The same page is back while its last connection still looks alive (the Wi-Fi stalled). Taps still under way on
@@ -2494,7 +2657,7 @@ async def ws_handler(req):
     except ConnectionError:  # the phone dropped while a reply was on its way
         pass
     finally:
-        OPEN_SOCKETS.pop(ws, None)
+        gone_from(ws, c.last_msg)
         for task in tasks:
             task.cancel()
         CLIENTS.discard(c)
@@ -2505,6 +2668,44 @@ async def ws_handler(req):
 
 
 OPEN_SOCKETS = {}  # socket -> session; closed at shutdown or sign-out, so a phone loses control at that moment
+LAST_HERE = {}     # session -> when it last had a connection or asked for something
+LAST_CONNECTED = {}  # session -> when it last had a connection, or whoever sits at this PC was last told that it came
+SILENT = 10        # seconds: a page that is there says something every 2. One that is gone keeps its connection for up to 30
+MESSAGES = None    # Windows' messages for the start without the PC window; the window shows them itself
+
+
+def last_word(sid):
+    """When a page of this phone that is still connected last said something."""
+    return max((c.last_msg for c in CLIENTS if not c.dead and OPEN_SOCKETS.get(c.ws) == sid), default=-math.inf)
+
+
+def arrived(sid, asking=False):
+    """A signed-in phone is here. Whoever sits at this PC is told, each time one comes, and nothing switches that off. The same
+    phone again within message.GAP seconds was never really away. `asking`: it asks for something (/pc). That doesn't count as
+    a connection: a phone that only asks now and then is still told of when it connects."""
+    now = time.monotonic()
+    for times in (LAST_HERE, LAST_CONNECTED):
+        for gone in [s for s in times if s not in SESSIONS]:
+            del times[gone]
+    before = (LAST_HERE if asking else LAST_CONNECTED).get(sid, -math.inf)
+    new = now - last_word(sid) >= SILENT and now - before >= message.GAP
+    LAST_HERE[sid] = now
+    if new or not asking:
+        LAST_CONNECTED[sid] = now
+    if new and PIPE:
+        PIPE.send("arrived")
+    elif new and MESSAGES:
+        MESSAGES.show(message.CONNECTED)
+
+
+def gone_from(ws, heard=None):
+    """This connection is over. `heard`: when the page last said something. Silent for long, it was gone by then."""
+    sid = OPEN_SOCKETS.pop(ws, None)
+    if sid in SESSIONS and heard is not None:
+        now = time.monotonic()
+        at = now if now - heard < SILENT else heard
+        for times in (LAST_HERE, LAST_CONNECTED):
+            times[sid] = max(times.get(sid, -math.inf), at)
 
 
 def background(coro):
@@ -2705,6 +2906,7 @@ async def audio_handler(req):
     if not same_origin(req) or expires is None:
         await ws.close(code=4001, message=b"sign in")
         return ws
+    arrived(session_id(req))
     if soundcard is None:
         await ws.close(code=4002, message=b"audio library missing")
         return ws
@@ -2740,7 +2942,7 @@ async def audio_handler(req):
     except ConnectionError:
         pass
     finally:
-        OPEN_SOCKETS.pop(ws, None)
+        gone_from(ws)
         if task:
             task.cancel()
         stop.set()
@@ -2767,7 +2969,17 @@ def in_pc_thread(fn, *args):
     return asyncio.get_running_loop().run_in_executor(PC_POOL, fn, *args)
 
 
-def pc_admit(req, watching, counted):
+PAGE_TIME = re.compile(r"([A-Za-z0-9_-]{16,40})\.([0-9]{1,9})\.([0-9]{1,15})")
+
+
+def too_late(req, size=0):
+    'X-Page-Time:'
+    m = PAGE_TIME.fullmatch(req.headers.get("X-Page-Time", ""))
+    known = PAGE_CLOCKS.get((session_id(req), m[1])) if m else None
+    return known is not None and known.late(int(m[3]), int(m[2]), LATE_PC + size / 20000, together=size < 20000)
+
+
+def pc_admit(req, watching, counted, acts=False):
     """Raises PcError unless this request may be made. Stricter than same_origin: these change the PC, and a browser
     always says where a POST comes from."""
     if req.headers.get("Origin") is None or not same_origin(req):
@@ -2776,6 +2988,9 @@ def pc_admit(req, watching, counted):
         raise PcError("sign_in", 401)
     if VIEW_ONLY and not watching:
         raise PcError("view_only", 403)
+    arrived(session_id(req), asking=True)
+    if acts and too_late(req):
+        raise PcError("late", 409)
     if counted:
         now, sid = time.monotonic(), session_id(req)
         for gone in [s for s in PC_USED if s not in SESSIONS]:
@@ -2787,13 +3002,15 @@ def pc_admit(req, watching, counted):
         PC_USED[sid] = left - 1, now
 
 
-def pc_route(path, watching=False, counted=True):
+def pc_route(path, watching=False, counted=True, acts=False):
     """Makes a function that takes the request and returns the answer into a /pc route. `watching`: --view-only allows
-    it too. The window only ever gets the kind of a failure: its text can hold a path or a window's title."""
+    it too. `acts`: it changes something at once, so a request that comes late isn't carried out; asked when it comes and again
+    when its body is there (pc_body). The window only ever gets the kind of a failure: its text can hold a path or a window's title."""
     def add(work):
         async def handler(req):
             try:
-                pc_admit(req, watching, counted)
+                pc_admit(req, watching, counted, acts)
+                req["acts"] = acts
                 answer = await work(req)
             except PcError as e:
                 text = getattr(e, "text", "")  # a sentence of the taste store's, for the phone only
@@ -2823,6 +3040,8 @@ async def pc_body(req, limit=PC_BODY):
         raise PcError("bad_request", 400)
     if not authed(req):  # signed out while it was coming in
         raise PcError("sign_in", 401)
+    if req["acts"] and too_late(req, req.content_length or 0):  # it stalled on its way
+        raise PcError("late", 409)
     return body
 
 
@@ -2855,7 +3074,7 @@ def send_text(text, paste, enter, signed_in):
                     combo(["enter"])
 
 
-@pc_route("/pc/clipboard/set")
+@pc_route("/pc/clipboard/set", acts=True)
 async def pc_clipboard_set(req):
     body = await pc_body(req, TEXT_BODY)
     await in_pc_thread(send_text, body.get("text"), body.get("paste") is True, body.get("enter") is True,
@@ -2869,7 +3088,7 @@ async def pc_windows(req):
     return {"windows": await in_pc_thread(pc_tools.list_windows)}
 
 
-@pc_route("/pc/window")
+@pc_route("/pc/window", acts=True)
 async def pc_window(req):
     body = await pc_body(req)
     return {"ok": await in_pc_thread(pc_tools.bring_forward, body.get("id"))}
@@ -2881,7 +3100,7 @@ async def pc_front_rect(req):
     return await in_pc_thread(pc_tools.front_rect, screen.rect)
 
 
-@pc_route("/pc/power")
+@pc_route("/pc/power", acts=True)
 async def pc_power(req):
     do = (await pc_body(req)).get("do")
     await in_pc_thread(pc_tools.power_check, do)  # afterwards the phone can't be told any more
@@ -2973,7 +3192,7 @@ async def pc_upload(req):
     return saved
 
 
-@pc_route("/pc/open-folder")
+@pc_route("/pc/open-folder", acts=True)
 async def pc_open_folder(req):
     await pc_body(req)
     await in_pc_thread(pc_tools.open_folder)
@@ -2993,7 +3212,7 @@ def in_taste_thread(fn, *args, pool=TASTE_POOL):
 
 
 def taste_route(name, work, watching=False, limit=PC_BODY):
-    @pc_route("/pc/taste/" + name, watching=watching)
+    @pc_route("/pc/taste/" + name, watching=watching, acts=not watching)  # an answer that comes late could undo a newer one
     async def answer(req):
         return await in_taste_thread(work, await pc_body(req, limit), pool=TASTE_POOL if watching else TASTE_ANSWERS)
 
@@ -3083,8 +3302,7 @@ async def watch_front():
 #
 # PHONEREMOTE_TEST_CERTS=<folder>: tests get an authority of their own, by another name, and never see the real one.
 _test_certs = os.environ.get("PHONEREMOTE_TEST_CERTS")
-REAL_CERT_DIRS = (Path.home() / ".phoneremote" / "certs",
-                  Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "PhoneRemote" / "certs")
+REAL_CERT_DIRS = consent.CERT_DIRS
 if _test_certs and any(os.path.normcase(os.path.realpath(_test_certs)) == os.path.normcase(os.path.realpath(p))
                        for p in REAL_CERT_DIRS):
     sys.exit("PHONEREMOTE_TEST_CERTS is the real certificate folder. Tests need one of their own.")
@@ -3601,7 +3819,8 @@ class Window:
         self.ip, self.wrong, self.fixed = ip, wrong, fixed
         self.scheme, self.port, self.moved_from, self.finger = scheme, port, moved_from, finger
         self.net = None
-        self.phones, self.away, self.since, self.quiet = [], 0, {}, {}
+        self.guard = {"unread": False, "outside": None}  # what the window takes for granted
+        self.phones, self.absent, self.since, self.quiet, self.left = [], [], {}, {}, {}
 
     def codes(self, t="codes"):
         url = f"{self.scheme}://{self.ip}:{self.port}"
@@ -3613,6 +3832,14 @@ class Window:
         """The server is listening."""
         self.codes("on")
         background(self.tell_net())
+        self.tell_guard()
+
+    def tell_guard(self):
+        'Details left out.'
+        guard = {"unread": HOME.unread, "outside": HOME.outside}
+        if guard != self.guard:
+            self.guard = guard
+            PIPE.send("guard", **guard)
 
     def network(self, ip, wrong):
         """The PC's networks have changed."""
@@ -3654,10 +3881,15 @@ class Window:
         # in and connecting. One phone that signed in several times counts once.
         now, here = time.monotonic(), {DEVICES[sid]["ip"] for sid in connected}
         self.quiet = {sid: self.quiet.get(sid, now) for sid in DEVICES if SESSIONS.get(sid, 0) > now and sid not in connected}
-        away = len({DEVICES[sid]["ip"] for sid, since in self.quiet.items() if now - since >= self.AWAY} - here)
-        if (phones, away) != (self.phones, self.away):
-            self.phones, self.away = phones, away
-            PIPE.send("phones", list=phones, away=away)
+        self.left = {sid: self.left.get(sid) or int(time.time()) for sid in self.quiet}
+        absent = {}  # address -> its newest sign-in
+        for sid, since in self.quiet.items():
+            if now - since >= self.AWAY and DEVICES[sid]["ip"] not in here:
+                absent[DEVICES[sid]["ip"]] = {**DEVICES[sid], "since": self.left[sid]}
+        absent = list(absent.values())
+        if (phones, absent) != (self.phones, self.absent):
+            self.phones, self.absent = phones, absent
+            PIPE.send("phones", list=phones, away=len(absent), absent=absent)
 
     async def watch(self):
         while True:
@@ -3734,7 +3966,10 @@ class _Unicast(ctypes.Structure):  # IP_ADAPTER_UNICAST_ADDRESS, as far as it is
 
 
 _Unicast._fields_ = [("length", wt.ULONG), ("flags", wt.DWORD), ("next", ctypes.POINTER(_Unicast)),
-                     ("address", ctypes.POINTER(ctypes.c_ubyte * 8))]  # sockaddr_in: family, port, the 4 bytes
+                     ("address", ctypes.POINTER(ctypes.c_ubyte * 8)),  # sockaddr_in: family, port, the 4 bytes
+                     ("address_length", ctypes.c_size_t),  # an int, and the padding behind it
+                     ("origins", ctypes.c_int * 3), ("lifetimes", wt.ULONG * 3),
+                     ("prefix", ctypes.c_ubyte)]  # how many bits of the address are its network's
 
 
 class _Adapter(ctypes.Structure):  # IP_ADAPTER_ADDRESSES, as far as it is read
@@ -3747,14 +3982,15 @@ _Adapter._fields_ = [("length", wt.ULONG), ("index", wt.DWORD), ("next", ctypes.
                      ("more_flags", wt.ULONG), ("mtu", wt.ULONG), ("type", wt.ULONG), ("status", ctypes.c_int)]
 
 
-def wifi_adapters():
-    """The Wi-Fi adapters that are connected: [(name, [IPv4 address, ...])], in Windows' order."""
+def adapters():
+    """Every adapter that is up: [{"name", "about", "type", "ips": [(address, length of its network's prefix), ...]}, ...],
+    in Windows' order. OSError: Windows doesn't say."""
     ask = ctypes.WinDLL("iphlpapi").GetAdaptersAddresses
     ask.argtypes = (wt.ULONG, wt.ULONG, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(wt.ULONG))
     size = wt.ULONG(16384)
     for _ in range(4):  # an adapter that arrives between two calls needs more room again
         room = ctypes.create_string_buffer(size.value)
-        error = ask(socket.AF_INET, 0x2 | 0x4 | 0x8, None, room, ctypes.byref(size))  # without anycast, multicast, DNS
+        error = ask(0, 0x2 | 0x4 | 0x8, None, room, ctypes.byref(size))  # IPv4 and IPv6, without anycast, multicast, DNS
         if error != 111:  # ERROR_BUFFER_OVERFLOW
             break
     if error == 232:  # ERROR_NO_DATA: no adapter has an address
@@ -3764,14 +4000,24 @@ def wifi_adapters():
     found, at = [], ctypes.cast(room, ctypes.POINTER(_Adapter))
     while at:
         a = at.contents
-        if a.type == 71 and a.status == 1:  # IF_TYPE_IEEE80211, IfOperStatusUp
+        if a.status == 1:  # IfOperStatusUp
             ips, one = [], a.unicast
             while one:
-                ips.append(".".join(map(str, one.contents.address.contents[4:8])))
+                raw = ctypes.cast(one.contents.address, ctypes.POINTER(ctypes.c_ubyte * (one.contents.address_length & 0xFFFFFFFF))).contents
+                family = raw[0] | raw[1] << 8
+                if family == socket.AF_INET:
+                    ips.append((".".join(map(str, raw[4:8])), one.contents.prefix))
+                elif family == socket.AF_INET6:
+                    ips.append((str(ipaddress.IPv6Address(bytes(raw[8:24]))), one.contents.prefix))
                 one = one.contents.next
-            found.append((a.name, ips))
+            found.append({"name": a.name or "", "about": f"{a.name} {a.description}", "type": a.type, "ips": ips})
         at = a.next
     return found
+
+
+def wifi_adapters():
+    """The Wi-Fi adapters that are connected: [(name, [IPv4 address, ...])], in Windows' order."""
+    return [(a["name"], [ip for ip, _ in a["ips"] if ":" not in ip]) for a in adapters() if a["type"] == 71]  # IF_TYPE_IEEE80211
 
 
 def wifi_ip():
@@ -3876,6 +4122,8 @@ async def watch_network(known, shown, fixed, ssl_ctx, port):
     while True:
         await asyncio.sleep(NETWORK_EVERY)
         try:
+            await asyncio.to_thread(HOME.read)
+            HOME.tell()
             now = await asyncio.to_thread(other_ips, None)
             before, settled = now, now == before  # the same twice: not in the middle of connecting
             if not settled or now == known and not trouble:
@@ -3907,7 +4155,7 @@ async def watch_network(known, shown, fixed, ssl_ctx, port):
             else:
                 print(f"[*] this PC's networks changed; the address is still {ip}")
         except Exception as e:  # tried again next time
-            print(f"[!] couldn't follow the change of network ({e})")
+            print(f"[!] couldn't follow the change of network ({type(e).__name__}: {e})")
 
 
 def keep_console_responsive():
@@ -3992,7 +4240,7 @@ def make_app():
 
 
 def main():
-    global PIN, PIN_DIGITS, KEY, VIEW_ONLY, CA_DER, COOKIE, WINDOW
+    global PIN, PIN_DIGITS, KEY, VIEW_ONLY, CA_DER, COOKIE, WINDOW, MESSAGES
     if not PIPE:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     # Set by "Start PhoneRemote.bat" on its first try: any missing library, optional ones included, sends it to install.
@@ -4002,7 +4250,6 @@ def main():
     ap = argparse.ArgumentParser(description="Stream and control this PC from your phone.")
     ap.add_argument("--port", type=int,
                     help="port to listen on (default: 8765, or the next free port after it when 8765 is taken)")
-    ap.add_argument("--pin", help=f"fixed PIN, at least {MIN_PIN} characters (default: a new random 8-digit PIN each start)")
     ap.add_argument("--ip", help="address to show in the QR code (default: the Wi-Fi adapter's)")
     ap.add_argument("--http", action="store_true",
                     help="plain HTTP, not encrypted: anyone on the Wi-Fi can read it (phones then get JPEG, not H.264)")
@@ -4010,22 +4257,13 @@ def main():
                     help="phones can watch and listen but not use the mouse or keyboard")
     ap.add_argument("--window", action="store_true",
                     help="for the PC window, which starts this and talks to it over stdin and stdout")
+    ap.add_argument("--agreed", metavar="FILE", help="with --window: where the window keeps the answer to its first question")
     args = ap.parse_args()
     if args.window and not PIPE:
         ap.error("write --window in full")
-    if PIPE and args.pin is not None:
-        cant_start("other", "--pin doesn't go with --window: the PIN would be in the open, and it changes with every disconnect")
     keep_console_responsive()
     if args.port is not None and not 1 <= args.port <= 65535:
         cant_start("other", f"--port must be between 1 and 65535 (not {args.port})")
-    # Without spaces around it, as the phone's page sends it
-    PIN = new_pin() if args.pin is None else args.pin.strip()
-    if len(PIN) < MIN_PIN:
-        cant_start("other", f"--pin must be at least {MIN_PIN} characters: this PIN is all that stands between the Wi-Fi and your PC")
-    if len(PIN) > MAX_PIN:
-        cant_start("other", f"--pin can be at most {MAX_PIN} characters")
-    PIN_DIGITS = 8 if args.pin is None else 0
-    KEY = new_key()  # new every start
     VIEW_ONLY = args.view_only
 
     if args.ip:
@@ -4033,6 +4271,18 @@ def main():
             ipaddress.IPv4Address(args.ip)
         except ValueError:
             cant_start("other", f"--ip {args.ip} isn't an IPv4 address like 192.168.1.20")
+    answer = consent.Consent(Path(args.agreed) if PIPE and args.agreed else
+                             Path(_test_certs + ".agreed.json") if _test_certs else HERE / "data" / consent.FILE, consent.cert_dirs())
+    if PIPE:  # the window has asked by now; whoever types --window by hand hasn't been
+        if not answer.settled():
+            cant_start("not_agreed", "Nobody has said yes to the first question on this PC yet. Open Tether's window: it asks.")
+    else:
+        if not answer.settled() and not consent.ask_in_console(answer):
+            print("\n  Tether stays off.\n")
+            sys.exit(0)
+        MESSAGES = message.Messages(log=lambda text: print(f"[!] {text}"))
+    PIN, PIN_DIGITS = new_pin(), 8
+    KEY = new_key()  # new every start
     # Checked before anything is printed, so a problem shows as one plain line instead of a crash after the PIN.
     SCREENS[:] = find_screens()
     if not SCREENS:
@@ -4060,6 +4310,7 @@ def main():
     args.port = port
     COOKIE = cookie_name(port, not args.http)
 
+    HOME.read()
     addresses = other_ips(None)  # before find_ip: a Wi-Fi that joins between the two then counts as a change
     ip, wrong = find_ip(args.ip)
     ssl_ctx = None
@@ -4113,8 +4364,12 @@ def main():
         PIPE.release = let_go_of_all
         app.cleanup_ctx.append(WINDOW.run)
     # `print` is what aiohttp calls once it is listening.
-    web.run_app(app, sock=listener, access_log=None, print=WINDOW.ready if PIPE else None, ssl_context=ssl_ctx,
-                shutdown_timeout=0.4 if PIPE else 2, loop=EvenLoop())
+    try:
+        web.run_app(app, sock=listener, access_log=None, print=WINDOW.ready if PIPE else None, ssl_context=ssl_ctx,
+                    shutdown_timeout=0.4 if PIPE else 2, loop=EvenLoop())
+    finally:
+        if MESSAGES:
+            MESSAGES.close()
 
 
 if __name__ == "__main__":

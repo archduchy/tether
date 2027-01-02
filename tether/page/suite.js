@@ -9,7 +9,8 @@ window.Suite = (() => {
   const T = { warp: 440, exit: 220, travel: 40, reduced: 120 };
   const root = document.documentElement, body = document.body, $ = (s, n = document) => n.querySelector(s);
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-  const btn = (text, cls, run) => { const b = el('button', 'btn' + (cls ? ' ' + cls : ''), text); b.type = 'button'; if (run) b.onclick = run; return b; };
+  // o.disabled: true, or the reason as text (see disable)
+  const btn = (text, cls, run, o) => { const b = el('button', 'btn' + (cls ? ' ' + cls : ''), text); b.type = 'button'; if (run) b.onclick = run; return o && o.disabled ? disable(b, o.disabled) : b; };
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const still = () => calm.matches || root.classList.contains('oa-reduced') || document.hidden;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -39,6 +40,45 @@ window.Suite = (() => {
   function when(t, seconds) { // seconds since 1970, or a Date: year-month-day, 12-hour clock
     const d = t instanceof Date ? t : new Date(t * 1000), two = (n) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${d.getHours() % 12 || 12}:${two(d.getMinutes())}${seconds ? ':' + two(d.getSeconds()) : ''} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+  }
+
+  // the same for people: 'just now', '12 min ago', 'today 5:08 AM', 'yesterday 9:30 PM', 'Dec 24, 5:31 PM', with the year when it is another one.
+  // '' for what is no time. Tables and logs keep when().
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const dateOf = (t) => (t instanceof Date ? t : new Date(typeof t === 'number' ? t * 1000 : NaN));
+  function ago(t) {
+    const d = dateOf(t), now = new Date(), s = (now - d) / 1000; if (Number.isNaN(s)) return '';
+    if (Math.abs(s) < 60) return 'just now';
+    if (s > 0 && s < 3600) return `${Math.floor(s / 60)} min ago`;
+    const clock = when(d).split(' ').slice(1).join(' '), is = (n) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + n).toDateString() === d.toDateString();
+    for (const [n, word] of [[0, 'today'], [-1, 'yesterday'], [1, 'tomorrow']]) if (is(n)) return `${word} ${clock}`;
+    return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear() === now.getFullYear() ? '' : d.getFullYear() + ', '}${clock}`;
+  }
+  function agoNode(t) { // the text with the full date as its tooltip
+    const n = el('time', '', ago(t)); if (n.textContent) { n.title = when(t, true); n.dateTime = dateOf(t).toISOString(); } return n;
+  }
+
+  // ---- off, and why. disable(button, 'Choose two clips first'): grey, the reason as its tooltip and read out, still reached with Tab; a press does
+  // nothing. true: off as ever, without a reason. false: on again.
+  const offs = new WeakMap();
+  function disable(b, why) {
+    const was = offs.get(b);
+    if (was) {
+      offs.delete(b); delete b.dataset.off; b.removeAttribute('aria-disabled'); if (was.named) b.removeAttribute('aria-label');
+      if (b.title === was.why) { if (was.title === null) b.removeAttribute('title'); else b.title = was.title; }
+    }
+    b.disabled = why === true; if (typeof why !== 'string' || !why) return b;
+    const title = b.getAttribute('title'), named = !!title && !b.textContent.trim() && !b.hasAttribute('aria-label'); // a sign whose tooltip is its name keeps the name
+    offs.set(b, { why, title, named }); if (named) b.setAttribute('aria-label', title);
+    b.dataset.off = ''; b.setAttribute('aria-disabled', 'true'); b.title = why; return b;
+  }
+  addEventListener('click', (e) => { if (e.target.closest && e.target.closest('[data-off]')) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+
+  // ---- a place with nothing in it. o: {title, text, button: {text, run, primary}}. Nothing yet: what to do first. Nothing found: 'Clear search'.
+  // Couldn't be read: what happened, 'Try again'. Never the same words for two of them.
+  function empty(o) {
+    const n = el('div', 'emptyplace'); if (o.title) n.append(el('b', '', o.title)); if (o.text) n.append(el('p', '', o.text));
+    if (o.button) n.append(btn(o.button.text, o.button.primary ? 'primary' : '', o.button.run)); return n;
   }
 
   // ---- what was pressed last: panels open out of it
@@ -121,9 +161,25 @@ window.Suite = (() => {
 
   // ---- one of several: .tabs (its glass lens stays) and .seg (a pill glides from the old choice to the new one)
   const lensBox = (b) => ({ left: b.offsetLeft, width: b.offsetWidth });
+  const scrolls = new WeakSet();
+  function goesOn(group) { // a row of tabs wider than its room: a small arrow at each side where there is more
+    let l = $(':scope>.tabgo.l', group), r = $(':scope>.tabgo.r', group); const ovf = group.classList.contains('ovf'), slim = ovf && group.clientWidth < 140, over = ovf && !slim;
+    if (!over) { if (l) l.remove(); if (r) r.remove(); }
+    else {
+      const make = (c, i) => { const n = el('i', 'tabgo ' + c); n.setAttribute('aria-hidden', 'true'); n.append(icon(i)); return n; };
+      if (!l) group.prepend(l = make('l', 'back')); if (group.lastElementChild !== r || !r) group.append(r = r || make('r', 'next'));
+    }
+    group.classList.toggle('slim', slim); if (ovf && !scrolls.has(group)) { scrolls.add(group); group.addEventListener('scroll', () => goesOn(group), { passive: true }); }
+    group.classList.toggle('goleft', ovf && group.scrollLeft > 1); group.classList.toggle('goright', ovf && group.scrollWidth - group.clientWidth - group.scrollLeft > 1);
+  }
+  function inSight(group) { // the chosen tab, after a size change: clear of the fade and the arrow (suite.css, scroll-padding)
+    const b = group.classList.contains('ovf') && $('button.on', group); if (!b) return;
+    const room = group.classList.contains('slim') ? 0 : 44, a = b.offsetLeft - room, z = b.offsetLeft + b.offsetWidth + room - group.clientWidth;
+    if (a < group.scrollLeft) group.scrollLeft = a; else if (z > group.scrollLeft) group.scrollLeft = Math.min(a, z);
+  }
   function fit(group) { // the lens under the chosen tab; edges fade when the row is wider than its room
     const b = $('button.on', group); let lens = $('.lens', group);
-    group.classList.toggle('ovf', group.scrollWidth > group.clientWidth + 1);
+    group.classList.toggle('ovf', group.scrollWidth > group.clientWidth + 1); if (group.classList.contains('tabs')) goesOn(group);
     if (!b) { if (lens) lens.hidden = true; return null; }
     if (!lens) { lens = el('i', 'lens'); group.prepend(lens); }
     lens.hidden = false; const at = lensBox(b); lens.style.left = at.left + 'px'; lens.style.width = at.width + 'px';
@@ -158,15 +214,19 @@ window.Suite = (() => {
   }
 
   // ---- the app's own menu. at: a control, or {x, y} (a right click). items: {text, value, on, icon, danger, disabled, run,
-  // count (at the right), title}, '-' for a line, {head: 'text'}. o.filter: 'Find a folder' puts a search field on top of a long
-  // one. Resolves with the picked value, or undefined.
-  let open = null, shutOn = null, shutAt = 0;
-  function menu(at, items, o = {}) {
-    if (shutOn === at && performance.now() - shutAt < 400) { shutOn = null; return Promise.resolve(); } // the press that closed it
-    if (open) open.close();
+  // count (at the right), title, key: 'Ctrl D' (grey, at the right), items: [...] (a list that opens beside it; filter: 'Find ...' for that one)},
+  // '-' for a line, {head: 'text'}. disabled: the reason as text is its tooltip and the keyboard still gets there; true: passed over.
+  // o.filter: 'Find a folder' puts a search field on top of a long one. Resolves with the picked value, or undefined.
+  let open = null, shutOn = null, shutAt = 0, mouse = '';
+  const menu = (at, items, o = {}) => panel(at, items, o);
+  function panel(at, items, o, up) { // up: {me, row}, the open menu and its row that this list belongs to. Then it gives its own me, not a promise
+    if (!up) {
+      if (shutOn === at && performance.now() - shutAt < 400) { shutOn = null; return Promise.resolve(); } // the press that closed it
+      if (open) open.close();
+    }
     for (const n of document.querySelectorAll('.menu.leaving')) { outline(n, null); n.remove(); } // one that is still closing makes room at once
     const ctl = at instanceof Element, A = ctl ? at.getBoundingClientRect() : { left: at.x, right: at.x, top: at.y, bottom: at.y, width: 0, height: 0 };
-    const m = el('div', 'menu'), kind = o.list ? ['listbox', 'option'] : ['menu', 'menuitem'], back = document.activeElement;
+    const m = el('div', 'menu'), kind = o.list ? ['listbox', 'option'] : ['menu', 'menuitem'], back = document.activeElement, id = up ? up.row.r.id + '-' : 'mi';
     m.tabIndex = -1; m.setAttribute('role', kind[0]); if (o.label) m.setAttribute('aria-label', o.label);
     const hl = el('i', 'hl'); hl.hidden = true; m.append(hl);
     const find = o.filter ? el('input', 'find') : null; if (find) { find.type = 'search'; find.placeholder = o.filter; find.setAttribute('aria-label', o.filter); find.spellcheck = false; m.append(find); }
@@ -174,66 +234,116 @@ window.Suite = (() => {
     for (const i of items) {
       if (i === '-') { m.append(el('hr')); continue; }
       if (i.head) { m.append(el('div', 'head', i.head)); continue; }
-      const r = el('div', 'item' + (i.on ? ' sel' : '') + (i.danger ? ' danger' : '')); r.id = 'mi' + rows.length; r.setAttribute('role', kind[1]);
+      const r = el('div', 'item' + (i.on ? ' sel' : '') + (i.danger ? ' danger' : '')), why = typeof i.disabled === 'string' ? i.disabled : ''; r.id = id + rows.length; r.setAttribute('role', kind[1]);
+      const row = { i, r, off: !!i.disabled || !!(i.items && !i.items.length), why, list: !!(i.items && i.items.length) };
       if (ticks) { const t = icon('check'); t.classList.add('tick'); r.append(t); r.setAttribute(o.list ? 'aria-selected' : 'aria-checked', String(!!i.on)); if (!o.list) r.setAttribute('role', 'menuitemradio'); }
       if (i.icon) r.append(icon(i.icon, i.box));
-      r.append(el('span', '', i.text)); if (i.count !== undefined) r.append(el('small', '', String(i.count))); if (i.title) r.title = i.title; if (i.disabled) r.setAttribute('aria-disabled', 'true');
-      r.addEventListener('pointermove', () => mark(rows.indexOf(row))); r.onclick = () => take(row);
-      const row = { i, r }; rows.push(row); m.append(r);
+      r.append(el('span', '', i.text)); if (i.count !== undefined) r.append(el('small', '', String(i.count))); if (i.key) r.append(el('small', 'mkey', i.key));
+      if (i.title || why) r.title = why || i.title; if (row.off) r.setAttribute('aria-disabled', 'true');
+      if (row.list) { const s = icon('next'); s.classList.add('msub'); r.append(s); r.setAttribute('aria-haspopup', 'menu'); r.setAttribute('aria-expanded', 'false'); }
+      r.addEventListener('pointermove', (e) => { const at = e.screenX + ' ' + e.screenY; if (at !== mouse || !me.sub) { mouse = at; if (me.sub) me.sub.rest(); rest(row); } if (!me.sub || !me.sub.keys) mark(rows.indexOf(row), false, true); }); // a list that opens under a still mouse moves nothing
+      r.onclick = () => take(row);
+      rows.push(row); m.append(r);
     }
-    m.style.minWidth = Math.max(A.width, ctl ? 160 : 0) + 'px'; m.style.maxWidth = '460px'; body.append(m);
-    const under = innerHeight - 8 - A.bottom - 4, over = A.top - 12, up = m.offsetHeight > under && over > under;
-    m.style.maxHeight = Math.max(80, up ? over : under) + 'px';
-    const w = m.offsetWidth, h = m.offsetHeight, x = ctl ? A.left + (A.width - w) / 2 : A.left;
-    m.style.left = Math.round(Math.max(8, Math.min(x, innerWidth - w - 8))) + 'px';
-    m.style.top = Math.round(up ? A.top - h - (ctl ? 4 : 0) : A.bottom + (ctl ? 4 : 0)) + 'px';
-    if (find) { m.style.width = w + 'px'; m.style.height = h + 'px'; } // stays put while the rows get fewer
-    const more = ['up', 'down'].map((d) => { const n = el('i', 'more ' + d); n.setAttribute('aria-hidden', 'true'); n.append(icon('down')); if (d === 'up') { if (find) n.style.top = find.offsetHeight + 'px'; hl.after(n); } else m.append(n); return n; });
+    m.style.minWidth = (up ? 160 : Math.max(A.width, ctl ? 160 : 0)) + 'px'; m.style.maxWidth = (up ? Math.min(460, innerWidth - 16) : 460) + 'px'; body.append(m);
+    if (up) { // at the right of its menu, else at the left, else where there is room; its first row beside the row it belongs to
+      m.style.maxHeight = innerHeight - 16 + 'px';
+      const P = up.me.el.getBoundingClientRect(), w = m.offsetWidth, r = P.right + 2, l = P.left - w - 2;
+      m.style.left = Math.round(r + w <= innerWidth - 8 ? r : l >= 8 ? l : Math.max(8, innerWidth - w - 8)) + 'px';
+      m.style.top = Math.round(Math.max(8, Math.min(A.top - 5, innerHeight - m.offsetHeight - 8))) + 'px';
+    } else {
+      const under = innerHeight - 8 - A.bottom - 4, over = A.top - 12, above = m.offsetHeight > under && over > under;
+      m.style.maxHeight = Math.max(80, above ? over : under) + 'px';
+      const w = m.offsetWidth, h = m.offsetHeight, x = ctl ? A.left + (A.width - w) / 2 : A.left;
+      m.style.left = Math.round(Math.max(8, Math.min(x, innerWidth - w - 8))) + 'px';
+      m.style.top = Math.round(above ? A.top - h - (ctl ? 4 : 0) : A.bottom + (ctl ? 4 : 0)) + 'px';
+    }
+    if (find) { m.style.width = m.offsetWidth + 'px'; m.style.height = m.offsetHeight + 'px'; } // stays put while the rows get fewer
+    const more = ['up', 'down'].map((d) => { const n = el('i', 'menu-edge ' + d); n.setAttribute('aria-hidden', 'true'); n.append(icon('down')); if (d === 'up') { if (find) { const under = find.offsetHeight + 3 + 'px'; n.style.top = under; m.style.setProperty('--find', under); } hl.after(n); } else m.append(n); return n; });
     if (find) m.insertBefore(find, more[0]);
     const ends = () => { more[0].classList.toggle('on', m.scrollTop > 6); more[1].classList.toggle('on', m.scrollHeight - m.clientHeight - m.scrollTop > 6); }; // 5 are the menu's own edge
-    m.addEventListener('scroll', ends, { passive: true }); ends();
-    let on = -1, typed = '', typedAt = 0, done; const off = (x) => x.i.disabled || x.r.hidden;
-    function mark(k, jump) {
+    m.addEventListener('scroll', () => { ends(); if (me.sub && Math.abs(me.sub.row.r.getBoundingClientRect().top - me.sub.at) > 1) me.sub.close(); }, { passive: true }); ends(); // its row has moved away from the list beside it
+    let on = -1, typed = '', typedAt = 0, done; const off = (x) => x.off && !x.why || x.r.hidden;
+    const first = () => { const k = rows.findIndex((x) => !off(x) && !x.off); return k < 0 ? rows.findIndex((x) => !off(x)) : k; };
+    function mark(k, jump, mouse) { // mouse: the list stays where it is as far as it can, or it would run on under a resting one
       if (k === on || !rows[k] || off(rows[k])) return;
       if (rows[on]) rows[on].r.classList.remove('act');
-      const r = rows[on = k].r; r.classList.add('act'); m.setAttribute('aria-activedescendant', r.id); r.scrollIntoView({ block: 'nearest' });
+      const r = rows[on = k].r; r.classList.add('act'); m.setAttribute('aria-activedescendant', r.id); m.style.scrollPaddingBlock = mouse ? '0' : ''; r.scrollIntoView({ block: 'nearest' });
       if (hl.hidden || jump) { hl.style.transition = 'none'; }
       hl.hidden = false; hl.style.width = r.offsetWidth + 'px'; hl.style.height = r.offsetHeight + 'px'; hl.style.transform = `translate(${r.offsetLeft}px,${r.offsetTop}px)`;
       hl.offsetWidth; hl.style.transition = '';
     }
+    const unmark = () => { if (rows[on]) rows[on].r.classList.remove('act'); on = -1; hl.hidden = true; m.removeAttribute('aria-activedescendant'); };
     function step(d) { let k = on; for (let n = 0; n < rows.length; n++) { k = Math.max(0, Math.min(rows.length - 1, k + Math.sign(d))); if (!off(rows[k]) && (Math.abs(d) === 1 || Math.abs(k - on) >= Math.abs(d) || !k || k === rows.length - 1)) break; } mark(k); }
-    function take(row) { if (row.i.disabled) return; close(row.i.value); if (row.i.run) row.i.run(); }
+    function take(row, keys) { if (row.off) return; if (row.list) { mark(rows.indexOf(row)); beside(row, keys); return; } me.root.close(row.i.value); if (row.i.run) row.i.run(); }
+    // the list beside a row: opened by the right arrow, a press or the resting mouse. Its keys count once the arrow or the mouse has gone into it.
+    let aim = null, timer = 0;
+    function beside(row, keys) {
+      clearTimeout(timer);
+      if (!me.sub || me.sub.row !== row) {
+        if (me.sub) me.sub.close();
+        row.r.setAttribute('aria-expanded', 'true'); me.sub = panel(row.r, row.i.items, { label: row.i.text, filter: row.i.filter, stay: o.stay }, { me, row });
+      }
+      if (keys) me.sub.enter(true);
+    }
+    function rest(row) { // the same 220 ms to open one and to cross other rows on the way into it
+      if (aim === row) return; clearTimeout(timer); aim = row;
+      const want = row.list && !row.off; if (me.sub ? me.sub.row === row : !want) return;
+      timer = setTimeout(() => { if (me.sub) me.sub.close(); if (want) beside(row); }, T.exit);
+    }
+    m.addEventListener('pointerleave', () => { clearTimeout(timer); aim = null; if (me.sub) mark(rows.indexOf(me.sub.row), false, true); });
     function key(e) {
-      if (e.isComposing || (e.ctrlKey || e.metaKey || e.altKey) && e.key !== 'ArrowUp') { if (o.stay && !/^(Control|Meta|Alt)$/.test(e.key)) close(); return; }
-      if (e.key === 'Tab') { close(); return; }
-      if (find && (e.key.length === 1 || /^(Backspace|Delete|ArrowLeft|ArrowRight|Home|End|Shift)$/.test(e.key))) { e.stopImmediatePropagation(); return; } // the field's own keys
+      if (!me.keys || me.sub && me.sub.keys) return; // they are for the other one of the two
+      if (e.isComposing || (e.ctrlKey || e.metaKey || e.altKey) && e.key !== 'ArrowUp') { if (o.stay && !/^(Control|Meta|Alt)$/.test(e.key)) me.root.close(); return; }
+      if (e.key === 'Tab') { me.root.close(); return; }
+      const row = rows[on], into = e.key === 'ArrowRight' && row && row.list && !row.off && (!find || find.selectionStart === find.value.length), out = e.key === 'ArrowLeft' && up && (!find || !find.selectionEnd);
+      if (!into && !out && find && (e.key.length === 1 || /^(Backspace|Delete|ArrowLeft|ArrowRight|Home|End|Shift)$/.test(e.key))) { e.stopImmediatePropagation(); return; } // the field's own keys
       e.preventDefault(); e.stopImmediatePropagation(); root.classList.remove('bym');
+      if (into) { beside(row, true); return; }
+      if (out) { close(); return; }
+      if (me.sub && /^(Arrow|Page|Home$|End$|Escape$|[^ ]$)/.test(e.key)) { me.sub.close(); if (e.key === 'Escape') return; }
       const k = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[e.key];
-      if (k) step(on < 0 && k < 0 ? 0 : k); else if (e.key === 'Home') mark(rows.findIndex((x) => !off(x))); else if (e.key === 'End') { on = rows.length; const n = on; for (let j = n - 1; j >= 0; j--) if (!off(rows[j])) { on = -1; mark(j); break; } }
-      else if (e.key === 'Escape') close(); else if (e.key === 'Enter' || (e.key === ' ' && !typed)) { if (rows[on]) take(rows[on]); }
+      if (k) step(on < 0 && k < 0 ? 0 : k); else if (e.key === 'Home') mark(rows.findIndex((x) => !off(x))); else if (e.key === 'End') { let j = rows.length - 1; while (j >= 0 && off(rows[j])) j--; mark(j); }
+      else if (e.key === 'Escape') close(); else if (e.key === 'Enter' || (e.key === ' ' && !typed)) { if (row) take(row, true); }
       else if (e.key.length === 1) {
         const now = performance.now(); typed = (now - typedAt < 800 ? typed : '') + e.key.toLowerCase(); typedAt = now;
-        const j = rows.findIndex((x) => !x.i.disabled && x.i.text.toLowerCase().startsWith(typed)); if (j >= 0) mark(j);
+        const j = rows.findIndex((x) => !off(x) && x.i.text.toLowerCase().startsWith(typed)); if (j >= 0) mark(j);
       }
     }
-    const away = (e) => { if (m.contains(e.target)) return; if (ctl && at.contains(e.target)) { shutOn = at; shutAt = performance.now(); } close(); };
-    const gone = (e) => { if (!(e.target instanceof Node && m.contains(e.target))) close(); }; // the window itself is no node
+    const mine = (n) => m.contains(n) || !!(me.sub && me.sub.mine(n));
+    const away = (e) => { if (mine(e.target)) return; if (ctl && at.contains(e.target)) { shutOn = at; shutAt = performance.now(); } close(); };
+    const gone = (e) => { if (!(e.target instanceof Node && mine(e.target))) close(); }; // the window itself is no node
     function close(v) {
-      if (open !== me) return;
-      open = null; removeEventListener('keydown', key, true); removeEventListener('pointerdown', away, true); removeEventListener('blur', gone); removeEventListener('resize', gone); removeEventListener('scroll', gone, true);
+      if (up ? up.me.sub !== me : open !== me) return;
+      clearTimeout(timer); if (me.sub) me.sub.close();
+      if (up) { up.me.sub = null; up.row.r.setAttribute('aria-expanded', 'false'); } else open = null;
+      removeEventListener('keydown', key, true); removeEventListener('pointerdown', away, true); removeEventListener('blur', gone); removeEventListener('resize', gone); removeEventListener('scroll', gone, true);
       m.classList.add('leaving'); if (m.contains(document.activeElement) && back && back.isConnected) back.focus({ preventScroll: true });
-      outline(m, (ctl && rectOf(at)) || A, true).then(() => m.remove()); done(v);
+      outline(m, (ctl && rectOf(at)) || A, true).then(() => m.remove()); if (done) done(v);
     }
-    const me = open = { close, el: m };
-    addEventListener('keydown', key, true); addEventListener('pointerdown', away, true); addEventListener('blur', gone); addEventListener('resize', gone); addEventListener('scroll', gone, true);
-    if (find) find.addEventListener('input', () => {
-      const words = find.value.toLowerCase().split(/\s+/).filter(Boolean);
-      for (const x of rows) x.r.hidden = !words.every((t) => x.i.text.toLowerCase().includes(t));
-      for (const n of m.querySelectorAll('.head,hr')) n.hidden = !!words.length;
-      if (rows[on]) rows[on].r.classList.remove('act'); on = -1; hl.hidden = true; m.scrollTop = 0; mark(rows.findIndex((x) => !off(x)), true); ends();
+    const focusIn = () => { if (!o.stay) (find || m).focus({ preventScroll: true }); }; // stay: the text keeps the focus
+    const start = () => { const k = rows.findIndex((x) => x.i.on); mark(k >= 0 ? k : first(), true); };
+    const me = { close, el: m, mine, sub: null, keys: !up };
+    me.root = up ? up.me.root : me;
+    if (up) Object.assign(me, {
+      row: up.row, at: A.top,
+      enter(go) { me.keys = true; focusIn(); if (go && on < 0) start(); },
+      rest() { if (!me.keys) return; if (me.sub) me.sub.close(); me.keys = false; unmark(); if (m.contains(document.activeElement)) back.focus({ preventScroll: true }); }, // the mouse is back in the menu it came from
     });
-    if (o.stay) m.addEventListener('mousedown', (e) => e.preventDefault()); else (find || m).focus({ preventScroll: true }); // stay: the text keeps the focus
-    const first = rows.findIndex((x) => x.i.on); if (first >= 0) mark(first, true); else if (!root.classList.contains('bym')) mark(rows.findIndex((x) => !off(x)), true);
+    addEventListener('keydown', key, true);
+    if (up) m.addEventListener('pointermove', () => { up.me.hold(up.row); if (!me.keys) me.enter(false); });
+    else { open = me; addEventListener('pointerdown', away, true); addEventListener('blur', gone); addEventListener('resize', gone); addEventListener('scroll', gone, true); }
+    me.hold = (row) => { clearTimeout(timer); aim = null; mark(rows.indexOf(row), false, true); if (up) up.me.hold(up.row); };
+    if (find) find.addEventListener('input', () => {
+      const words = find.value.toLowerCase().split(/\s+/).filter(Boolean), says = (i, before = '') => [before + i.text, ...(i.items || []).filter((x) => x.text).flatMap((x) => says(x, before + i.text + ' '))]; // also what stands in the lists beside them
+      if (me.sub) me.sub.close();
+      for (const x of rows) x.r.hidden = !says(x.i).some((s) => words.every((t) => s.toLowerCase().includes(t)));
+      for (const n of m.querySelectorAll('.head,hr')) n.hidden = !!words.length;
+      unmark(); m.scrollTop = 0; mark(first(), true); ends();
+    });
+    if (o.stay) m.addEventListener('mousedown', (e) => e.preventDefault());
+    if (up) { outline(m, A); return me; }
+    focusIn(); if (rows.some((x) => x.i.on)) start(); else if (!root.classList.contains('bym')) mark(first(), true);
     outline(m, A);
     return new Promise((r) => { done = r; });
   }
@@ -250,15 +360,18 @@ window.Suite = (() => {
   const behind = () => { const top = stack[stack.length - 1]; for (const n of body.children) if (!n.matches('.toasts,.rz,.menu,script,.sr')) n.inert = !!top && n !== top.veil && !n.classList.contains('leaving'); };
   // mayClose: () => false holds it open for Close, Esc and a press beside it; close(value) from the app always closes.
   // body: a node or a list of nodes. Closing it (Close, Esc, a press beside it) asks first when something was typed.
-  // Returns {el, body, close(value), done}; done resolves with the value.
+  // foot: a button or a list of them, in a row under the body that never scrolls away; the main one (blue, else red) goes to the right.
+  // Returns {el, body, foot, close(value), done}; done resolves with the value.
   function dialog(o) {
     const from = source(), back = document.activeElement, veil = el('div', 'veil'), p = el('div', 'dialog card' + (o.wide ? ' wide' : ''));
     p.setAttribute('role', 'dialog'); p.setAttribute('aria-modal', 'true'); p.setAttribute('aria-label', o.title || 'Question'); p.tabIndex = -1; p.style.outline = '0';
     let typed = false, done; const end = new Promise((r) => { done = r; });
     if (o.title) { const h = el('div', 'chead'); h.append(el('h3', '', o.title), btn('Close', '', () => leave())); p.append(h); }
-    const b = el('div', 'body'); b.append(...[].concat(o.body || [])); p.append(b); veil.append(p); body.append(veil);
+    const b = el('div', 'body'); b.append(...[].concat(o.body || [])); p.append(b);
+    const under = [].concat(o.foot || []), ft = under.length ? footOf(b, under) : null; if (ft) p.append(ft);
+    veil.append(p); body.append(veil);
     const shade = (ms, dir) => (still() ? Promise.resolve() : veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: EASE, direction: dir, fill: 'both', pseudoElement: '::before' }).finished.catch((e) => { if (e.name !== 'AbortError') warn('dialog shade', kind(e)); }));
-    const me = { el: p, veil, body: b, done: end, close, leave };
+    const me = { el: p, veil, body: b, foot: ft, done: end, close, leave };
     function close(v) {
       const k = stack.indexOf(me); if (k < 0) return;
       stack.splice(k, 1); veil.classList.add('leaving'); const had = veil.contains(document.activeElement) || document.activeElement === body; behind(); veil.inert = true;
@@ -274,29 +387,52 @@ window.Suite = (() => {
     veil.addEventListener('mousedown', (e) => { if (e.target === veil) leave(); });
     veil.addEventListener('input', () => { typed = true; });
     stack.push(me); behind();
-    const f = $('[autofocus],input,textarea,select,.primary,.danger', b) || p; f.focus({ preventScroll: true });
+    const f = $('[autofocus]:not(.danger),input,textarea,select,.primary', b) || (ft && $('[autofocus]:not(.danger),input,textarea,select,.primary:not(:disabled)', ft)) || besideRed(p) || p; f.focus({ preventScroll: true });
     outline(p, rectOf(from) || bar(p.getBoundingClientRect())); shade(T.warp, 'normal');
     return me;
   }
-  // {title, text, ok, cancel, danger} -> true or false
+  // the keyboard never starts on a red button (one Enter too much would delete): it gets the one next to it, Cancel, or else the dialog's Close
+  function besideRed(p) {
+    const red = $('.danger', p), seen = (n) => n && n.getClientRects().length > 0; if (!red) return null;
+    const near = [...red.parentElement.querySelectorAll('button')].filter((n) => !n.disabled && !n.matches('.danger') && seen(n)), shut = $('.chead>.btn', p);
+    return near.filter((n) => red.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING).pop() || near[0] || (seen(shut) ? shut : null);
+  }
+  function footOf(b, nodes) {
+    const f = el('div', 'dlgfoot'), is = (c) => nodes.find((n) => n instanceof Element && n.matches(c)), main = is('.primary') || is('.danger');
+    f.append(...nodes.filter((n) => n !== main), ...(main ? [main] : []));
+    const line = () => f.classList.toggle('ruled', b.scrollHeight > b.clientHeight + 1), eye = new ResizeObserver(line); // a line while the body can scroll
+    const all = () => { eye.disconnect(); for (const n of [b, ...b.children]) eye.observe(n); };
+    new MutationObserver(all).observe(b, { childList: true, characterData: true, subtree: true }); all(); return f;
+  }
+  // {title, text, ok, cancel, danger} -> true or false. danger: a red yes, and the keyboard starts on Cancel
   function confirm(o) {
     const q = el('p', 'ask', o.text), row = el('div', 'btns'), d = dialog({ title: o.title, quick: true, body: [q, row] });
     const yes = btn(o.ok || 'OK', o.danger ? 'danger' : 'primary', () => d.close(true));
-    row.append(btn(o.cancel || 'Cancel', '', () => d.close(false)), yes); yes.focus({ preventScroll: true });
+    const no = btn(o.cancel || 'Cancel', '', () => d.close(false)); row.append(no, yes); (o.danger ? no : yes).focus({ preventScroll: true });
     return d.done.then((v) => v === true);
   }
 
-  // ---- toasts: top right under the bar. o: {kind: 'ok' | 'warn' | 'error', ms, button: {text, run}}
-  let said = '', saidAt = 0;
+  // ---- toasts: top right under the bar, or under what init({toastUnder}) names. o: {kind: 'ok' | 'warn' | 'error', ms, button: {text, run}}
+  // The same text again within 4 s takes the place of the old one, unless one of the two has a button (each is for its own thing).
+  let said = '', saidAt = 0; const standing = new WeakMap(); // toast -> {text, at, button, end}
+  function placeToasts(box) {
+    const top = $('.chrome'); let y = top ? top.getBoundingClientRect().bottom : 0;
+    if (cfg.toastUnder && !stack.length) for (const n of document.querySelectorAll(cfg.toastUnder)) { // only what is in sight, with room below it
+      const b = n.getClientRects().length ? n.getBoundingClientRect().bottom : 0; if (b > y && b + 20 + box.offsetHeight <= innerHeight) y = b;
+    }
+    box.style.top = y + 12 + 'px';
+  }
   function toast(text, o = {}) {
     let box = $('.toasts'); if (!box) { box = el('div', 'toasts'); box.setAttribute('role', 'status'); body.append(box); }
     const now = performance.now(); if (said === text && now - saidAt < 700) return null; said = text; saidAt = now;
-    const top = $('.chrome'); box.style.top = (top ? top.getBoundingClientRect().bottom : 0) + 12 + 'px';
     const t = el('div', 'toast'); if (o.kind) t.dataset.k = o.kind; t.append(el('span', '', text));
     const flat = () => { const r = t.getBoundingClientRect(); return { left: r.right - 6, right: r.right, top: r.top + r.height * 0.3, bottom: r.bottom - r.height * 0.3 }; };
-    let gone = false; const shut = () => { if (gone) return; gone = true; t.classList.add('leaving'); outline(t, flat(), true).then(() => list(box, () => t.remove())); };
+    let gone = false, timer = 0; const shut = () => { if (gone) return; gone = true; t.classList.add('leaving'); outline(t, flat(), true).then(() => list(box, () => t.remove())); };
     if (o.button) t.append(btn(o.button.text, '', () => { shut(); o.button.run(); }));
-    box.append(t); outline(t, flat()); setTimeout(shut, o.ms || (o.kind === 'error' ? 6500 : 3400));
+    const old = o.button ? null : [...box.children].find((n) => { const s = standing.get(n); return s && s.text === text && !s.button && now - s.at < 4000 && !n.classList.contains('leaving'); });
+    if (old) { standing.get(old).end(); outline(old, null); old.replaceWith(t); } else box.append(t);
+    standing.set(t, { text, at: now, button: !!o.button, end: () => { gone = true; clearTimeout(timer); } });
+    placeToasts(box); outline(t, flat()); timer = setTimeout(shut, o.ms || (o.kind === 'error' ? 6500 : 3400));
     return { el: t, shut };
   }
 
@@ -456,7 +592,8 @@ window.Suite = (() => {
   function keyList() {
     const own = [];
     if (P && P.hotkey && P.hotkey.key) own.push([shown(P.hotkey.key), 'Show or hide this window from anywhere']);
-    if (cfg.search) own.push([cfg.slash === false ? 'Ctrl F' : '/', 'Search']);
+    if (cfg.searchKeys) own.push([[...new Set([].concat(cfg.searchKeys, cfg.search ? [...(cfg.slash === false ? [] : ['/']), 'Ctrl F'] : []))], 'Search']); // one line with all of them
+    else if (cfg.search) own.push([cfg.slash === false ? 'Ctrl F' : '/', 'Search']);
     if (cfg.back) own.push(['Alt \u2190', 'Back']);
     if (cfg.settingsKey) own.push(['Ctrl ,', 'Settings']);
     if (P && P.size) own.push(['Ctrl +', 'Larger'], ['Ctrl \u2212', 'Smaller'], ['Ctrl 0', 'Normal size']);
@@ -466,7 +603,7 @@ window.Suite = (() => {
   let sheetOfKeys = null;
   function keys() {
     if (sheetOfKeys) return sheetOfKeys.close();
-    const groups = keyList().map(([head, list]) => { const g = el('section'); g.append(el('h4', '', head)); for (const [k, text] of list) { const r = el('div', 'keyrow'), c = el('span'); c.append(...k.split(' ').map((x) => el('kbd', '', x))); r.append(el('span', '', text), c); g.append(r); } return g; });
+    const groups = keyList().map(([head, list]) => { const g = el('section'); g.append(el('h4', '', head)); for (const [k, text] of list) { const r = el('div', 'keyrow'), c = el('span'); [].concat(k).forEach((one, n) => c.append(...(n ? [el('small', '', 'or')] : []), ...one.split(' ').map((x) => el('kbd', '', x)))); r.append(el('span', '', text), c); g.append(r); } return g; });
     const box = el('div', 'keys'); box.append(...groups);
     sheetOfKeys = dialog({ title: 'Keys', wide: true, quick: true, body: box }); sheetOfKeys.done.then(() => { sheetOfKeys = null; });
   }
@@ -557,15 +694,16 @@ window.Suite = (() => {
   }
 
   // o: {cards: [function giving a card], onSettings(on), beforeClose() awaited for 3 s at most before the red button closes; parts: keys [[group, [[keys, text]]]], back(),
-  // settingsKey: true, search: selector or function, slash: false}. Called once, by the app's script, before it draws.
+  // settingsKey: true, search: selector or function, slash: false, searchKeys: 'Ctrl K' (or a list): the app's own
+  // keys for its search, so that the list of keys names it once; toastUnder: selector, messages begin below it}. Called once, by the app's script, before it draws.
   function init(o = {}) {
     cfg = o; chrome();
     for (const s of document.querySelectorAll('svg[data-ic]')) { s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); draw(s, s.dataset.ic); }
     gear = el('button', 'iconbtn'); gear.type = 'button'; gear.id = 'gear'; name(gear, 'Settings'); gear.setAttribute('aria-pressed', 'false'); gear.append(icon('gear')); gear.onclick = () => settings(); $('.tright').append(gear);
-    for (const t of document.querySelectorAll('.tabs')) { new ResizeObserver(() => fit(t)).observe(t); t.addEventListener('click', (e) => { if (e.target.closest('button')) settings(false); }, true); }
+    for (const t of document.querySelectorAll('.tabs')) { new ResizeObserver(() => { fit(t); inSight(t); }).observe(t); t.addEventListener('click', (e) => { if (e.target.closest('button')) settings(false); }, true); }
     ready(frame); ready(() => { if (has('win_parts')) { if (has('win_words')) root.spellcheck = false; call('win_parts').then((p) => { P = p; }); } });
   }
-  return { init, call, callLong, ready, el, btn, icon, arrow, when, menu, dialog, confirm, toast, page, list, show, outline, pick, fit, seg, toggle, row, card, settings, fullscreen, still,
+  return { init, call, callLong, ready, el, btn, disable, icon, arrow, when, ago, agoNode, empty, menu, dialog, confirm, toast, page, list, show, outline, pick, fit, seg, toggle, row, card, settings, fullscreen, still,
     keys, keyList, keep, kept, dragOut, stays, summoned: () => { if (cfg.search && !taken()) search(); },
     busy: () => !!(open || stack.length || sheet) }; // the app's own keys rest meanwhile
 })();

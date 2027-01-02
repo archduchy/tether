@@ -99,7 +99,7 @@ function showLogin(msg, keepPin) {
   const card = $('login').querySelector('.signin'), closed = $('login').hidden;
   $('view').hidden = true; $('login').hidden = false; $('login').classList.remove('m-top'); $('loginMsg').textContent = msg || '';
   if (closed) M.open(card, 'whole', M.T.warp);
-  napping = false; offlineSince = null; capture = '';
+  napping = false; offlineSince = null; noticeGone = false; capture = ''; drawGone();
   letSleep(); stopAudio(); closeSheets(); stopRepeat(); forget(); extras.signedOut();   // sound stays chosen: the next sign-in brings it back
   if (document.activeElement === kb) kb.blur();
   if (ws) { const s = ws; ws = null; resetDecoder(s); s.close(); }
@@ -289,7 +289,29 @@ function wake() {   // the page is on the screen again, after a second or a nigh
 let moveQ = null;
 function raw(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
 function flush() { if (moveQ) { const m = moveQ; moveQ = null; raw(m); } }
+const PRESS = /^(key|combo|text|click|down|scroll)$/;
+let pressedAt = -1e9;   // when something was last pressed that went out
+const cutOff = () => offlineSince !== null || !online() || (unsure && performance.now() - oldSince > 650);
+// The PC doesn't carry out what was under way for too long: presses still in the phone when the Wi-Fi drops come out when
+// it is back. So each of them says when it was. This clock stands still while some phones sleep: then a new era begins.
+let era = 0, clockGap = Date.now() - performance.now();
+function pageTime() {
+  const now = performance.now(), gap = Date.now() - now;
+  if (Math.abs(gap - clockGap) > 500) { clockGap = gap; era++; }
+  return Math.round(now);
+}
+const pressTime = () => { const at = pageTime(); return `${pageId}.${era}.${at}`; };   // for the /pc requests
+function onLate() {   // the PC refused it for that
+  caretMoved();   // the phone's text box holds what never got there
+  notify("That reached the PC too late, so it wasn't done", 'warn');
+}
+function missed() { notify("That didn't reach the PC and won't be sent later", 'warn', true); }
 function send(m) {
+  if (PRESS.test(m.t)) {
+    if (cutOff()) { if (m.t !== 'scroll') missed(); return; }
+    if (m.t !== 'scroll') pressedAt = performance.now();
+    m.pt = pageTime(); m.e = era;
+  }
   if (tapWait.size && /^(key|combo|text|scroll)$/.test(m.t)) commitClicks();   // ptr() does it for the pointer messages
   if (/^(click|down|scroll)$/.test(m.t)) withMods(m);
   caretCheck(m);
@@ -309,6 +331,7 @@ const pageId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toS
 let wantMon = /^\d+$/.test(load('mon') || '') ? Number(load('mon')) : null;   // the screen chosen on this phone; null: never chose
 let metaSeen = false;   // this connection has said which screen it shows
 
+const GONE = 'Not connected. Trying again…';
 let retryTimer = null, retryDelay = 1500, lastData = 0;
 let connectAt = 0, connectTimer = null;
 let offlineSince = null;            // when the PC was lost; null while it is there
@@ -338,7 +361,7 @@ function checkLink() {   // the phone was asleep or off the network: is the conn
 }
 function proven() { if (unsure) { unsure = false; updateStatus(); } }
 function connect() {
-  setStatus('Connecting…');
+  setStatus(offlineSince === null ? 'Connecting…' : GONE);
   if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
   clearTimeout(connectTimer); clearTimeout(checkTimer);
   if (h264Later) { h264 = true; h264Later = false; }
@@ -358,7 +381,7 @@ function connect() {
   sock.onopen = () => {
     if (ws !== sock) return;
     clearTimeout(connectTimer);
-    retryDelay = 1500; lastData = performance.now(); offlineSince = null;
+    retryDelay = 1500; lastData = performance.now(); offlineSince = null; noticeGone = false;
     if (napping) { napping = false; keepAwake(); }
     forget();   // it holds no button either, whatever was tapped while there was no connection
     pend = []; sentView = FULL; rtt = null;   // a new connection starts from the whole screen and no unanswered moves
@@ -367,7 +390,7 @@ function connect() {
     sentSeen = 0; sendSeen();
     send({ t: 'fps', v: Number(load('fps')) || 60 });
     if (document.hidden) raw({ t: 'pause', on: true });
-    ping(); viewChanged();
+    setStatus('Connecting…'); ping(); viewChanged(); drawGone();
     // A sound socket opened while the PC was away may hang for a long time: don't let it stand in for a working one
     if (aws && aws.readyState !== 1) { const a = aws; aws = null; a.close(); }
     if (wantSound && actx) startAudio();
@@ -386,6 +409,7 @@ function connect() {
       else if (m.t === 'vconf' && h264) configureDecoder(m, sock);
       else if (m.t === 'capture') onCapture(m);
       else if (m.t === 'released') onReleased(m);
+      else if (m.t === 'late') onLate();
       else if (m.t === 'front') { front = m; extras.front(); }
       return;
     }
@@ -459,8 +483,10 @@ function lost(sock, code) {   // the connection ended (or went silent): reconnec
   // reconnect starts it afresh.
   if (aws) { const a = aws; aws = null; a.close(); }
   if (code === 4001) { showLogin('Signed out. Enter the PIN again.'); askDigits(); return; }
-  setStatus('Disconnected. Reconnecting…');
-  if (offlineSince === null) offlineSince = performance.now();
+  if (offlineSince === null) { offlineSince = performance.now(); setTimeout(updateStatus, GONE_MS); }
+  setStatus(GONE);
+  $('tryBtn').classList.remove('busy');
+  if (pressedAt > lastData) { pressedAt = -1e9; notify('What you pressed last may not have reached the PC', 'warn', true); }
   // Lost just after the phone woke up: that connection died in its sleep, so the first new attempt doesn't wait
   const now = quick && performance.now() - backAt < 3000;
   quick = false;
@@ -468,11 +494,15 @@ function lost(sock, code) {   // the connection ended (or went silent): reconnec
   if (!now) retryDelay = Math.min(retryDelay * 2, 10000);
 }
 function drop(sock) { lost(sock, 1006); sock.close(); }   // dead, but the browser hasn't noticed
+$('tryBtn').onclick = () => {
+  retryDelay = 1500; $('tryBtn').classList.add('busy');   // until this attempt has an end
+  if (retryTimer || !ws || ws.readyState !== 0 || performance.now() - connectAt > 1000) connect();
+};
 // The heartbeat: a ping every 2 s, which the PC answers at once (that's also how the delay in Stats is measured).
 // While the picture stands still nothing else is sent, so silence for 6 s means a dead connection the phone hasn't
 // noticed yet (Wi-Fi dropped, walked out of range), which can otherwise take minutes to time out.
 let pingN = 0;
-function ping() { pingN = Math.round(performance.now()); raw({ t: 'ping', n: pingN }); }
+function ping() { pingN = pageTime(); raw({ t: 'ping', n: pingN, e: era }); }
 setInterval(ping, 2000);
 let ticked = Date.now();
 setInterval(() => {
@@ -778,6 +808,7 @@ function soundHint() {   // sound is on, but the phone waits for a tap before it
 // Two things in one place for screen readers (#status). The pill on the picture: connection messages and a held button
 // always, the fps / Mbps / delay readout only with Stats on (off by default). And a toast: what an action did.
 let statusText = '', notice = '', noticeKind = '', noticeUntil = 0, noticeTimer = null;
+let noticeGone = false;   // it is about the lost connection, and stands next to Try now
 let showStats = load('stats') === '1';
 function say(el, t) {   // new words just change; the element opens and closes around them, and is empty once it is gone
   const on = !!t && !$('status').hidden;
@@ -787,24 +818,46 @@ function say(el, t) {   // new words just change; the element opens and closes a
 }
 function showStatus(t, state, live = 'polite') {
   const s = $('status'), p = $('statusPill'), n = $('toast');
-  const told = !trouble() && performance.now() < noticeUntil;   // what is wrong comes before anything else there is to say
+  const told = !trouble() && !noticeGone && performance.now() < noticeUntil;   // what is wrong comes before anything else there is to say
   if (told) live = 'polite';
   if (s.getAttribute('aria-live') !== live) s.setAttribute('aria-live', live);
   p.setAttribute('aria-hidden', told && showStats);   // only the notice is new, not the numbers next to it
   s.dataset.state = state || 'ok';
-  s.hidden = M.isOn($('veil'));   // until the first picture, the veil says it instead
+  s.hidden = M.isOn($('veil')) && !goneShown;   // until the first picture, the veil says it instead
   say(p, t);
   if (told) n.className = 'toast ' + noticeKind;
   say(n, told ? notice : '');
 }
 function setVeil(t) { const v = $('veilText'); if (v.textContent !== t) v.textContent = t; }   // read out at every change
 function setStatus(t) { statusText = t; setVeil(t); showStatus(t, 'wait'); }
-function notify(t, kind = '') {   // kind: 'ok', 'warn', 'error' or nothing. What went wrong stays longer
+function notify(t, kind = '', gone = offlineSince !== null) {   // kind: 'ok', 'warn', 'error' or nothing. What went wrong stays longer
   const ms = /warn|error/.test(kind) ? 6500 : 3400;
-  notice = t; noticeKind = kind; noticeUntil = performance.now() + ms;
+  notice = t; noticeGone = gone; noticeKind = kind; noticeUntil = performance.now() + ms;
   clearTimeout(noticeTimer); noticeTimer = setTimeout(updateStatus, ms + 20);
   updateStatus();
 }
+// While the PC is gone: a button to try at once, and under it what didn't get there or, after a while, what to look at.
+// What needs the PC is dim then (app.css) and answers a press with that line only. Not for the blink of an eye.
+const GONE_MS = 400, HINT_MS = 15000;
+const NEEDS_PC = '[data-k], [data-mod], [data-click], [data-power], #holdBtn, #holdMidBtn, .clk, #typeBtn, #winBtn, #lookBtn, #winList button, ' +
+  '#pasteBtn, #pasteEnterBtn, #putBtn, #fromBtn, #stripPaste, #clipBtn, #shotBtn, #fileBtn, #folderBtn';
+let goneShown = false;
+function drawGone() {
+  const now = performance.now(), told = noticeGone && now < noticeUntil;
+  const on = (offlineSince !== null && now - offlineSince >= GONE_MS) || (told && cutOff());
+  const t = !on ? '' : told ? notice : offlineSince !== null && now - offlineSince >= HINT_MS ? 'Is the PC on and Tether turned on?' : '';
+  if ($('goneNote').textContent !== t) $('goneNote').textContent = t;
+  $('goneNote').hidden = !t;
+  if (on === goneShown) return;
+  goneShown = on;
+  $('tryBtn').hidden = !on; $('tryBtn').classList.remove('busy');
+  root.classList.toggle('gone', on);
+  for (const b of document.querySelectorAll(NEEDS_PC)) { if (on) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled'); }
+}
+$('view').addEventListener('click', e => {
+  if (!cutOff() || !e.target.closest || !e.target.closest(NEEDS_PC)) return;
+  e.stopPropagation(); e.preventDefault(); missed();
+}, true);
 function trouble() {   // what is wrong with the picture on the page; '' while it is live
   if (!ws || ws.readyState !== 1 || retryTimer) return statusText;
   const old = performance.now() - oldSince > 650;   // the check comes at 700, and timers may be a little early
@@ -816,6 +869,7 @@ function updateStatus() {
   // A button that is being held down stays on screen even with the toolbar hidden
   const flag = held ? 'Hold' : heldRight ? 'Hold right' : heldMid ? 'Hold middle' : gs && (gs.armed || gs.kind === 'paddrag') ? 'Drag' : '';
   const bad = trouble();
+  drawGone();
   scrollStrip.classList.toggle('on', !!gs && gs.kind === 'strip');
   if (bad) { setVeil(bad); showStatus(bad, 'wait'); }
   else {
@@ -871,7 +925,7 @@ function layout() {
   if (typing) bottom += $('strip').offsetHeight;
   else if (!dockHidden && !boxed) { if (rail) right = $('dock').offsetWidth; else bottom += $('dock').offsetHeight; }
   // The trackpad's Left and Right buttons sit on top of whatever is at the bottom. Upright there is always a
-  // trackpad under the picture; sideways they only show in Trackpad mode, where they take a strip off the picture.
+  // trackpad under the picture; sideways they only show while Touch is off, where they take a strip off the picture.
   // Hiding the toolbar (full screen) hides them too.
   const clicks = $('clicks'), showClicks = !typing && !boxed && !dockHidden && (mode === 'pad' || !rail);
   M.show(clicks, showClicks, 'bottom');
@@ -1060,7 +1114,7 @@ function viewChanged() {
 }
 
 // ------------------------------------------------------------ touch gestures
-// One finger on the picture in Tap mode works the PC directly. One finger anywhere in Trackpad mode, or on the
+// One finger on the picture works the PC directly while Touch is on. One finger anywhere while it is off, or on the
 // empty space around the picture in either mode, works like a laptop trackpad. Two fingers scroll, zoom and pan.
 let gs = null;                 // current gesture
 let accX = 0, accY = 0, scrX = 0, scrY = 0;
@@ -1095,7 +1149,7 @@ function dropClicks() { for (const timer of tapWait.values()) clearTimeout(timer
 
 function setHold(b, on) {   // keep a mouse button down, or let go of it. False: not possible, there is no connection
   if (isDown(b) === on) return true;
-  if (on && !online()) return false;
+  if (on && cutOff()) { missed(); return false; }
   if (b === 'left') held = on; else if (b === 'right') heldRight = on; else { commitClicks(); scrollOver(); heldMid = on; midMods = on ? pointerMods() : []; }
   // A drag that pressed the left button itself keeps it down until its finger lifts, whatever Hold does meanwhile
   if (!(b === 'left' && gs && gs.pressed)) send(ptr({ t: on ? 'down' : 'up', b }));
@@ -1357,7 +1411,7 @@ function twoFingers(p, now) {
   } else if (gs.sub === 'pan' && Math.abs(d - gs.d0) > 30) gs.sub = 'pinch';
   if (gs.sub !== was) {
     if (gs.sub === 'scroll') {
-      // The PC scrolls what is under its pointer. In Tap mode that should be what is under the fingers.
+      // The PC scrolls what is under its pointer. With Touch on that should be what is under the fingers.
       const q = norm(gs.m0.x, gs.m0.y);
       if (mode === 'direct' && !holding() && inside(q)) send(ptr({ t: 'move', x: q.x, y: q.y }, { x: q.x, y: q.y }));
     } else {   // zoom and pan start from here, or the picture would jump by what it took to tell them apart
@@ -1513,6 +1567,7 @@ cv.addEventListener('wheel', e => { e.preventDefault(); if (frame) send({ t: 'sc
 // iPhone, iPad or Mac: their keyboards have Option and Cmd, and their browsers close a text box with its keyboard
 const APPLE = /iPhone|iPad|iPod|Mac/.test(navigator.userAgent);
 function sendKeys(keys) {   // names from the PC's key list, or single characters; armed Ctrl/Alt/Shift/Win go along once
+  if (cutOff()) return missed();   // what is armed stays armed: it was not used
   commitClicks(); scrollOver();   // a click still waiting, or a scroll just over, has had its keys: a W after Ctrl and scroll is no Ctrl+W
   const all = [...new Set([...mods, ...keys])];
   send(all.length > 1 ? { t: 'combo', keys: all } : { t: 'key', key: all[0] });
@@ -1558,6 +1613,7 @@ function dropKept() {   // nobody is looking any more: nothing may still be on w
 const KEEP_MS = 400;
 let modTap = { m: '', at: -1e9 };
 function tapMod(m) {
+  if (cutOff()) return missed();
   commitClicks();   // what was done before this tap is done without it
   const lit = mods.has(m);
   stopMomentum(); scrollOver();
@@ -1626,6 +1682,7 @@ function diffKb() {
   const now = performance.now(), before = now - cut.at < 60 ? cut.was : was;
   for (const d of ['-', '--']) if (before.endsWith(d) && v === before.slice(0, -d.length) + '—') { v = v.slice(0, -1) + '--'; break; }
   if (v === was) return setBox(v);
+  if (cutOff()) { missed(); return resetKb(); }   // or a later correction would delete on the PC what never got there
   if (was.startsWith(v) && /^--?$/.test(was.slice(v.length))) cut = { was, at: now };
   if (v.startsWith(PAD)) {
     // Everything after the first change is typed again: the PC's caret is behind all of it
@@ -1746,7 +1803,7 @@ document.addEventListener('pointerdown', e => {
   // Any touch stops a gliding scroll. The canvas does it in touchstart, which comes after this and must know it glided.
   if (e.target !== cv || e.pointerType === 'mouse') stopMomentum();
   const b = e.target.closest ? e.target.closest('[data-k]') : null;
-  if (!b || !REPEAT.has(b.dataset.k) || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  if (!b || cutOff() || !REPEAT.has(b.dataset.k) || (e.pointerType === 'mouse' && e.button !== 0)) return;
   const r = rep = { b, fired: false, n: 0, timer: 0, every: 0 };
   r.timer = setTimeout(() => {
     if (rep !== r) return;
@@ -1772,8 +1829,7 @@ function markSeg(box, key, value) {
 }
 const LEVEL_NAMES = { low: 'Low', med: 'Med', high: 'High', max: 'Max' };
 function updateBar() {
-  setIcon($('modeBtn'), mode === 'direct' ? 'tap' : 'pad');
-  setLabel($('modeBtn'), mode === 'direct' ? 'Tap' : 'Trackpad');
+  setOn($('modeBtn'), mode === 'direct'); markSeg($('touchSeg'), 'touch', mode);
   setOn($('holdBtn'), held);
   setOn($('holdMidBtn'), heldMid);
   setOn($('lcBtn'), held); setOn($('mcBtn'), heldMid); setOn($('rcBtn'), heldRight);
@@ -1848,7 +1904,13 @@ document.addEventListener('keydown', e => { if (e.key === 'Tab' || String(e.key)
 function toggleSheet(id) { showSheet(sheet === id ? '' : id); }
 function setDockHidden(v) { dockHidden = v; if (v) { closeSheets(); wakeShowBar(); } layout(); }
 
-$('modeBtn').onclick = () => { mode = mode === 'direct' ? 'pad' : 'direct'; store('mode', mode); updateBar(); layout(); M.pop($('modeBtn').querySelector('.ic')); };
+// Touch: a finger on the picture clicks right there, or the picture is a trackpad like the space around it
+function setMode(m) { mode = m; store('mode', m); updateBar(); layout(); }
+$('modeBtn').onclick = () => {
+  setMode(mode === 'direct' ? 'pad' : 'direct'); M.pop($('modeBtn').querySelector('.ic'));
+  notify(mode === 'direct' ? 'Touch the picture to click there' : 'The picture is a trackpad now');
+};
+$('touchSeg').onclick = e => { const b = e.target.closest('[data-touch]'); if (b && b.dataset.touch !== mode) setMode(b.dataset.touch); };
 $('typeBtn').onclick = () => { closeSheets(); resetKb(); kb.focus({ preventScroll: true }); };
 $('doneBtn').onclick = () => { closeSheets(); kb.blur(); };
 $('keysBtn').onclick = () => toggleSheet('keys');

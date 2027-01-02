@@ -49,15 +49,15 @@
     <div id="certSafari" class="where" role="note" hidden><svg class="ic"><use href="#i-warn"/></svg>
       <p><b>Do this in Safari.</b> <span id="certWhere"></span> Open Safari and type this address: <b id="certUrl" class="addr"></b></p></div>
     <div id="certHow">
-    <ol class="steps">
+    <!--steps--><ol class="steps">
       <li><b>Remove the old one.</b> Open Settings &gt; General &gt; <b>VPN &amp; Device Management</b>. Tap each
           <b>PhoneRemote</b> profile and choose <b>Remove Profile</b>. None there? Go on.</li>
       <li><b>Download.</b> <a href="phoneremote-ca.cer">Download the certificate</a>, then tap <b>Allow</b>.</li>
       <li><b>Compare.</b> Open Settings and tap <b>Profile Downloaded</b> near the top. Tap <b>More Details</b>, then the
-          certificate. Its SHA-256 must be the one <b>on your PC's screen</b>, in the Tether window under
-          "Set up an iPhone". If it isn't, don't install it.
-          <span class="aside">The code this page received. Compare with the PC, not with this one:</span>
-          <code id="certFinger" class="finger"></code></li>
+          certificate. Its SHA-256 must be the one <b>on your PC's screen</b><!--phone-->, in the Tether window under
+          "Stop the warning for good"<!--/phone-->. If it isn't, don't install it.
+          <!--finger--><span class="aside">The code this page received. Compare with the PC, not with this one:</span>
+          <code id="certFinger" class="finger"></code><!--/finger--></li>
       <li><b>Install.</b> Go back and tap <b>Install</b> at the top right. Enter the phone's passcode and tap
           <b>Install</b> again until it says <b>Done</b>.</li>
       <li><b>Turn on trust.</b> This is the step people miss. Open Settings &gt; General &gt; About &gt;
@@ -75,7 +75,7 @@
       <li>If it still warns after that, something is wrong. Don't tap past the warning, and don't enter your PIN.</li>
     </ul>
     <p class="fine">The certificate only vouches for devices on home networks, like your PC, not for websites.
-       You can remove it any time, in the same place as in step 1.</p>
+       You can remove it any time, in the same place as in step 1.</p><!--/steps-->
     </div>
   </section>
 </div>
@@ -100,37 +100,31 @@
     <button id="mcBtn" class="clk mid" aria-pressed="false">Middle</button>
     <button id="rcBtn" class="clk" aria-pressed="false">Right</button>
   </div>
-  <div id="status" role="status" aria-live="polite" hidden><div id="statusPill" class="pill" hidden></div><div id="toast" class="toast" hidden></div></div>
+  <div id="top">
+    <div id="status" role="status" aria-live="polite" hidden><div id="statusPill" class="pill" hidden></div><div id="toast" class="toast" hidden></div></div>
+    <button id="tryBtn" class="cap" hidden>Try now</button>
+    <p id="goneNote" role="status" hidden></p>
+  </div>
 
   <section id="keys" class="sheet" tabindex="-1" aria-label="Keys" hidden>
     <header class="sheet-h"><h2>Keys</h2><button id="winBtn" class="cap" hidden><svg class="ic"><use href="#i-wins"/></svg>Windows</button><button class="close" data-close>Close</button></header>
     <div class="groups">
-      <!-- the keys of the program in front (extras.js) -->
-      <div id="appKeys" class="group wide" hidden><h3 id="appName"></h3><div id="appRow" class="row auto" role="group" aria-labelledby="appName"></div></div>
-      <div id="ownGroup" class="group wide" hidden><h3 id="ownTitle">Your shortcuts</h3><div id="ownRow" class="row auto" role="group" aria-labelledby="ownTitle"></div>
-        <button id="ownBtn" class="action"><svg class="ic"><use href="#i-plus"/></svg><span>Add a shortcut</span></button></div>
-      <div class="group"><h3>Mouse</h3>
-        <div class="row n3"><button class="cap" data-click="right">Right</button><button class="cap" data-click="middle">Middle</button><button class="cap" data-click="double">Double</button></div>
-        <div class="row n2 more"><button id="holdBtn" class="cap" aria-pressed="false">Hold</button><button id="holdMidBtn" class="cap" aria-pressed="false">Hold middle</button></div>
-      </div>
-      <div class="group"><h3>Add to the next key or tap</h3>
-        <div class="row n4"><button class="cap" data-mod="ctrl" aria-pressed="false">Ctrl</button><button class="cap" data-mod="alt" aria-pressed="false">Alt</button><button class="cap" data-mod="shift" aria-pressed="false">Shift</button><button class="cap" data-mod="win" aria-pressed="false">Win</button></div>
-      </div>
+      <!-- in the order of use: what every program needs, then the keys of the one in front (extras.js) -->
       <div class="group"><h3>Keys</h3>
-        <div class="row n5"><button class="cap" data-k="esc">Esc</button><button class="cap" data-k="tab">Tab</button><button class="cap" data-k="enter">Enter</button><button class="cap" data-k="backspace" aria-label="Backspace"><svg class="ic"><use href="#i-erase"/></svg></button><button class="cap" data-k="delete">Del</button></div>
+        <div class="row n5"><button class="cap" data-k="esc">Esc</button><button class="cap" data-k="enter">Enter</button><button class="cap" data-k="tab">Tab</button><button class="cap" data-k="backspace" aria-label="Backspace"><svg class="ic"><use href="#i-erase"/></svg></button><button class="cap" data-k="delete">Del</button></div>
       </div>
-      <div class="group"><h3>Move</h3>
+      <div class="group high"><h3>Move</h3>
         <div class="nav">
           <div class="arrows"><button class="cap" data-k="up" aria-label="Up"><svg class="ic"><use href="#i-up"/></svg></button><button class="cap" data-k="left" aria-label="Left"><svg class="ic"><use href="#i-left"/></svg></button><button class="cap" data-k="down" aria-label="Down"><svg class="ic"><use href="#i-below"/></svg></button><button class="cap" data-k="right" aria-label="Right"><svg class="ic"><use href="#i-right"/></svg></button></div>
           <div class="row n2"><button class="cap" data-k="home">Home</button><button class="cap" data-k="end">End</button><button class="cap" data-k="pgup">PgUp</button><button class="cap" data-k="pgdn">PgDn</button></div>
         </div>
       </div>
-      <div class="group"><h3>Sound and media</h3>
-        <div class="row n3"><button class="cap" data-k="voldown">Vol −</button><button class="cap" data-k="volup">Vol +</button><button class="cap" data-k="mute">Mute</button><button class="cap" data-k="prevtrack" aria-label="Previous track"><svg class="ic"><use href="#i-prevtrack"/></svg></button><button class="cap" data-k="playpause" aria-label="Play or pause"><svg class="ic"><use href="#i-play"/></svg></button><button class="cap" data-k="nexttrack" aria-label="Next track"><svg class="ic"><use href="#i-nexttrack"/></svg></button></div>
+      <div class="group"><h3>Add to the next key or tap</h3>
+        <div class="row n4"><button class="cap" data-mod="ctrl" aria-pressed="false">Ctrl</button><button class="cap" data-mod="alt" aria-pressed="false">Alt</button><button class="cap" data-mod="shift" aria-pressed="false">Shift</button><button class="cap" data-mod="win" aria-pressed="false">Win</button></div>
       </div>
-      <div class="group wide"><h3 id="fnName">F keys</h3>
-        <div id="fnRow" class="row swipe" role="group" aria-labelledby="fnName"><button class="cap" data-k="f1">F1</button><button class="cap" data-k="f2">F2</button><button class="cap" data-k="f3">F3</button><button class="cap" data-k="f4">F4</button><button class="cap" data-k="f5">F5</button><button class="cap" data-k="f6">F6</button><button class="cap" data-k="f7">F7</button><button class="cap" data-k="f8">F8</button><button class="cap" data-k="f9">F9</button><button class="cap" data-k="f10">F10</button><button class="cap" data-k="f11">F11</button><button class="cap" data-k="f12">F12</button></div>
-      </div>
+      <div id="appKeys" class="group wide" hidden><h3 id="appName"></h3><div id="appRow" class="row auto" role="group" aria-labelledby="appName"></div></div>
+      <div id="ownGroup" class="group wide" hidden><h3 id="ownTitle">Your shortcuts</h3><div id="ownRow" class="row auto" role="group" aria-labelledby="ownTitle"></div>
+        <button id="ownBtn" class="action"><svg class="ic"><use href="#i-plus"/></svg><span>Add a shortcut</span></button></div>
       <div class="group wide"><h3>Shortcuts</h3>
         <div class="row auto">
           <button class="cap" data-k="alt+tab">Alt+Tab</button><button class="cap" data-k="win">Start</button><button class="cap" data-k="win+d">Desktop</button>
@@ -139,15 +133,31 @@
           <button class="cap" data-k="alt+f4">Alt+F4</button><button class="cap" data-k="ctrl+shift+esc">Task Mgr</button>
         </div>
       </div>
+      <div class="group"><h3>Sound and media</h3>
+        <div class="row n3"><button class="cap" data-k="voldown">Vol −</button><button class="cap" data-k="volup">Vol +</button><button class="cap" data-k="mute">Mute</button><button class="cap" data-k="prevtrack" aria-label="Previous track"><svg class="ic"><use href="#i-prevtrack"/></svg></button><button class="cap" data-k="playpause" aria-label="Play or pause"><svg class="ic"><use href="#i-play"/></svg></button><button class="cap" data-k="nexttrack" aria-label="Next track"><svg class="ic"><use href="#i-nexttrack"/></svg></button></div>
+      </div>
+      <div class="group wide"><h3 id="fnName">F keys</h3>
+        <div id="fnRow" class="row swipe" role="group" aria-labelledby="fnName"><button class="cap" data-k="f1">F1</button><button class="cap" data-k="f2">F2</button><button class="cap" data-k="f3">F3</button><button class="cap" data-k="f4">F4</button><button class="cap" data-k="f5">F5</button><button class="cap" data-k="f6">F6</button><button class="cap" data-k="f7">F7</button><button class="cap" data-k="f8">F8</button><button class="cap" data-k="f9">F9</button><button class="cap" data-k="f10">F10</button><button class="cap" data-k="f11">F11</button><button class="cap" data-k="f12">F12</button></div>
+      </div>
+      <div class="group"><h3>Mouse</h3>
+        <div class="row n3"><button class="cap" data-click="right">Right</button><button class="cap" data-click="middle">Middle</button><button class="cap" data-click="double">Double</button></div>
+        <div class="row n2 more"><button id="holdBtn" class="cap" aria-pressed="false">Hold</button><button id="holdMidBtn" class="cap" aria-pressed="false">Hold middle</button></div>
+      </div>
     </div>
   </section>
 
-  <section id="send" class="sheet" tabindex="-1" aria-label="Send" hidden>
-    <header class="sheet-h"><h2 id="sendTitle">Send</h2><button class="close" data-close>Close</button></header>
-    <div id="textGroup" class="group">
+  <section id="send" class="sheet" tabindex="-1" aria-label="Send and get" hidden>
+    <header class="sheet-h"><h2 id="sendTitle">Send and get</h2><button class="close" data-close>Close</button></header>
+    <div id="textGroup" class="group"><h3>To the PC</h3>
       <!-- 16 px or more, or the iPhone zooms the page in. What is written here is only ever in this box -->
       <textarea id="sendBox" class="box" rows="3" autocomplete="off" autocapitalize="sentences" placeholder="Write or dictate here" aria-label="Text for the PC"></textarea>
-      <div class="row flow"><button id="pasteBtn" class="cap" disabled>Paste</button><button id="pasteEnterBtn" class="cap" disabled>Paste + Enter</button><button id="putBtn" class="cap" disabled>Clipboard only</button><button id="fromBtn" class="cap" hidden>From phone</button></div>
+      <div class="row flow"><button id="pasteBtn" class="cap" disabled>Paste</button><button id="pasteEnterBtn" class="cap" disabled>Paste + Enter</button><button id="putBtn" class="cap" disabled>Clipboard only</button><button id="fromBtn" class="cap" hidden>Paste from phone</button></div>
+    </div>
+    <div id="fileGroup" class="group">
+      <input id="fileIn" type="file" multiple hidden>
+      <div class="row flow"><button id="fileBtn" class="cap"><svg class="ic"><use href="#i-picture"/></svg>Choose photos or files</button><button id="folderBtn" class="cap"><svg class="ic"><use href="#i-folder"/></svg>Open the folder on the PC</button></div>
+      <p class="note">They go to Tether's folder in Downloads on the PC.</p>
+      <ul id="fileList" class="ups"></ul>
     </div>
     <div class="group"><h3 id="fromTitle">From the PC</h3>
       <div class="row n2"><button id="clipBtn" class="cap"><svg class="ic"><use href="#i-copy"/></svg><span>Get clipboard</span></button><button id="shotBtn" class="cap"><svg class="ic"><use href="#i-shot"/></svg><span>Screenshot</span></button></div>
@@ -161,12 +171,6 @@
         <p id="shotNote" class="note" hidden></p>
         <button id="shareBtn" class="action">Save or share</button>
       </div>
-    </div>
-    <div id="fileGroup" class="group"><h3>Photos and files</h3>
-      <input id="fileIn" type="file" multiple hidden>
-      <div class="row n2"><button id="fileBtn" class="cap"><svg class="ic"><use href="#i-picture"/></svg>Choose</button><button id="folderBtn" class="cap"><svg class="ic"><use href="#i-folder"/></svg>Show on PC</button></div>
-      <p class="note">They go to Downloads, in the folder PhoneRemote.</p>
-      <ul id="fileList" class="ups"></ul>
     </div>
   </section>
 
@@ -189,7 +193,7 @@
     <div id="ownHave" class="group" hidden><h3>Your buttons</h3><ul id="ownList" class="wins"></ul></div>
   </section>
 
-  <section id="more" class="sheet tall" tabindex="-1" aria-label="Settings" hidden>
+  <section id="more" class="sheet" tabindex="-1" aria-label="Settings" hidden>
     <header class="sheet-h"><h2>Settings</h2><button class="close" data-close>Close</button></header>
     <button id="tasteRow" class="setting" hidden><span><b>Taste</b><small id="tasteNote"></small></span><svg class="ic"><use href="#i-next"/></svg></button>
     <div class="group"><h3>Picture</h3>
@@ -203,6 +207,9 @@
     <button id="statsBtn" class="setting" role="switch" aria-checked="false"><span><b>Stats</b><small>Frame rate, data rate, video type and delay</small></span><i class="knob"></i></button>
     </div>
     <div class="group"><h3>Pointer and scrolling</h3>
+    <div class="field"><span class="label" id="touchLabel">Touching the picture</span>
+      <div class="seg" id="touchSeg" role="group" aria-labelledby="touchLabel"><button data-touch="direct">Clicks there</button><button data-touch="pad">Moves the pointer</button></div>
+    </div>
     <div class="field"><span class="label" id="ptrLabel">Pointer speed <i>· trackpad</i></span>
       <div class="seg" id="ptrSeg" role="group" aria-labelledby="ptrLabel"><button data-ptr="0.5">0.5×</button><button data-ptr="0.75">0.75×</button><button data-ptr="1">1×</button><button data-ptr="1.5">1.5×</button><button data-ptr="2">2×</button></div>
     </div>
@@ -240,44 +247,48 @@
 
   <section id="help" class="sheet tall guide" tabindex="-1" aria-label="Help" hidden>
     <header class="sheet-h"><h2>Help</h2><button class="close" data-close>Close</button></header>
-    <div class="modes">
-      <section>
-        <h3><svg class="ic"><use href="#i-tap"/></svg>Tap mode</h3>
-        <p>The PC follows your finger on the picture.</p>
-        <dl><dt>Tap</dt><dd>Click</dd><dt>Long-press</dt><dd>Right-click</dd><dt>Drag</dt><dd>Click-and-drag</dd>
-          <dt>Two-finger drag</dt><dd>Scroll (pans when zoomed in)</dd><dt>Pinch</dt><dd>Zoom the view</dd><dt>Two-finger tap</dt><dd>Right-click</dd></dl>
-      </section>
-      <section>
-        <h3><svg class="ic"><use href="#i-pad"/></svg>Trackpad mode</h3>
-        <p>Like a laptop trackpad, anywhere on the screen.</p>
-        <dl><dt>Slide</dt><dd>Move the pointer</dd><dt>Tap</dt><dd>Click</dd><dt>Hold, then slide</dt><dd>Click-and-drag</dd><dt>Two-finger tap</dt><dd>Right-click</dd>
-          <dt>Two-finger drag</dt><dd>Scroll (flick to keep going)</dd><dt>Right edge, upright</dt><dd>Slide up or down with one finger to scroll</dd><dt>Pinch</dt><dd>Zoom; the view follows the pointer</dd>
-          <dt>Left / Middle / Right</dt><dd>Tap to click. Keep a finger on one to hold that button while you slide.</dd>
-          <dt>Double-tap one</dt><dd>Hold that button down; tap it again to let go</dd></dl>
-      </section>
-    </div>
-    <p>The <b>empty space</b> around the picture is a trackpad in both modes: with the phone upright, your thumb works the space under the picture.</p>
-    <p><b>Type</b> opens the phone keyboard with a row of PC keys above it. <b>Ctrl/Alt/Shift/Win</b> apply to the next key you type or press, also to signs such as <b>-</b> and <b>/</b>. <b>Ctrl/Alt/Shift</b> also go with your next tap, drag or scroll on the picture or the trackpad. Double-tap one and it stays on, underlined, until you tap it again, put the phone away or lock the PC. Hold <b>⌫</b>, <b>Del</b>, an arrow or a volume key to repeat it.</p>
-    <p>At the top of <b>Keys</b> are the usual keys of the program in front on the PC, such as Roblox Studio, VS Code, a browser or Blender. They follow when you change programs, and are not there for a program Tether has no keys for.</p>
-    <p><b>Keys &gt; Windows</b> lists the open windows. Tap one to bring it to the front, or tap the frame next to it to zoom in on it as well. The round button in the bottom left corner shows the whole screen again.</p>
-    <p><b>Keys &gt; Add a shortcut</b> makes a button of your own: choose the keys, give it a name. Up to 12, kept on this phone only.</p>
-    <p><b>Send</b> has a box to write or dictate in. <b>Paste</b> puts the text where the PC's caret is, <b>Paste + Enter</b> presses Enter after it, <b>Clipboard only</b> leaves it ready for Ctrl+V. The text stays in the box until it has gone out, also when the connection breaks, and is never saved.</p>
-    <p><b>Send &gt; From iPhone</b> pastes what you copied on the phone straight into the PC, and so does the clipboard button above the phone keyboard. The iPhone asks first: tap its <b>Paste</b> bubble. The text is on the PC's clipboard too afterwards.</p>
-    <p><b>Send &gt; Get clipboard</b> shows the text you copied on the PC; a second tap copies it to the phone. <b>Screenshot</b> fetches a full-size picture of the PC's screen to save or share. Both are gone when you close Send.</p>
-    <p><b>Send &gt; Choose</b> sends photos and files to the PC, one after another, up to 2 GB each. You can close Send meanwhile; keep Tether open until the button stops counting.</p>
-    <p><b>Settings &gt; This PC</b> locks the PC, turns its screens off or puts it to sleep, each after a second tap. From the phone you can't unlock it or wake it up.</p>
-    <p><b>Keys &gt; Hold</b> keeps the left button pressed until you tap it again, <b>Hold middle</b> the middle one: then a slide turns or moves the view in a 3D program. Both let go by themselves if the phone loses the PC.</p>
-    <p>A <b>ring</b> around your finger means a long press has worked: it was a right-click, or on the trackpad you can now drag. <b>Keys &gt; F keys</b> has F1 to F12; swipe that row sideways.</p>
-    <p><b>Zoomed in</b>, the PC sends just the part you're looking at, so small text stays sharp. The round button in the bottom left corner, or <b>Settings &gt; Fit</b>, shows the whole screen again.</p>
-    <p><b>Pointer speed</b> and <b>Scroll speed</b> in Settings change how far a slide goes. <b>Reversed</b> scrolls the other way, like a mouse wheel.</p>
-    <p><b>Lock view</b> keeps the zoom where it is: two fingers then only scroll. A lock at the bottom left shows that it's on.</p>
-    <p><b>Quality &gt; Auto</b> lowers the picture quality when the Wi-Fi can't keep up and raises it again when it can.</p>
-    <p><b>Hide mouse pointer</b> takes the pointer off the picture, handy for watching video. It comes back as soon as the mouse moves, from the phone or at the PC.</p>
-    <p><b>Stats</b> shows the frame rate, data rate, <b>H.264</b> (sharp, hardware video) or <b>JPEG</b>, and the delay to the PC and back. JPEG on an iPhone means the one-time certificate setup on the sign-in page isn't done yet.</p>
-    <p>The phone still says <b>not private</b>? Sign out in Settings, then tap <b>Remove the "not private" warning</b> on the sign-in page.</p>
-    <p><b>Sound</b> plays what the PC's speakers play. On iPhone, if you hear nothing, flip the silent switch off or turn the volume up. After a phone call or Siri it may take one tap anywhere to start again.</p>
-    <p>Your phone's screen stays on while this is open, starting at your first tap if the phone needs one. In Low Power Mode or on older iOS this can pause music playing on the phone. When the PC can't be reached for 2 minutes, the screen may go dark as usual.</p>
-    <p>If the PC is <b>locked</b> or asks for permission, the phone can't see or answer that: do it at the PC.</p>
+    <details open><summary>Touching the picture<svg class="ic"><use href="#i-down"/></svg></summary>
+      <p><b>Touch</b> in the bar decides what a finger on the picture does. Lit: you touch the PC's screen itself. Not lit: the picture is a trackpad.</p>
+      <dl><dt>Tap</dt><dd>Click</dd><dt>Long-press</dt><dd>Right-click</dd><dt>Drag</dt><dd>Click-and-drag</dd>
+        <dt>Two-finger drag</dt><dd>Scroll (pans when zoomed in)</dd><dt>Pinch</dt><dd>Zoom the view</dd><dt>Two-finger tap</dt><dd>Right-click</dd></dl>
+      <p>A <b>ring</b> around your finger means a long press has worked: it was a right-click, or on the trackpad you can now drag.</p>
+      <p><b>Zoomed in</b>, the PC sends just the part you're looking at, so small text stays sharp. The round button in the bottom left corner, or <b>Settings &gt; Fit</b>, shows the whole screen again.</p>
+      <p><b>Lock view</b> keeps the zoom where it is: two fingers then only scroll. A lock at the bottom left shows that it's on.</p>
+    </details>
+    <details><summary>Trackpad<svg class="ic"><use href="#i-down"/></svg></summary>
+      <p>The <b>empty space</b> around the picture always is one: with the phone upright, your thumb works the space under the picture. With <b>Touch</b> not lit, the picture is one too.</p>
+      <dl><dt>Slide</dt><dd>Move the pointer</dd><dt>Tap</dt><dd>Click</dd><dt>Hold, then slide</dt><dd>Click-and-drag</dd><dt>Two-finger tap</dt><dd>Right-click</dd>
+        <dt>Two-finger drag</dt><dd>Scroll (flick to keep going)</dd><dt>Right edge, upright</dt><dd>Slide up or down with one finger to scroll</dd><dt>Pinch</dt><dd>Zoom; the view follows the pointer</dd>
+        <dt>Left / Middle / Right</dt><dd>Tap to click. Keep a finger on one to hold that button while you slide.</dd>
+        <dt>Double-tap one</dt><dd>Hold that button down; tap it again to let go</dd></dl>
+      <p><b>Pointer speed</b> and <b>Scroll speed</b> in Settings change how far a slide goes. <b>Reversed</b> scrolls the other way, like a mouse wheel.</p>
+      <p><b>Hide mouse pointer</b> takes the pointer off the picture, handy for watching video. It comes back as soon as the mouse moves, from the phone or at the PC.</p>
+    </details>
+    <details><summary>Keys<svg class="ic"><use href="#i-down"/></svg></summary>
+      <p><b>Type</b> opens the phone keyboard with a row of PC keys above it. <b>Ctrl/Alt/Shift/Win</b> apply to the next key you type or press, also to signs such as <b>-</b> and <b>/</b>. <b>Ctrl/Alt/Shift</b> also go with your next tap, drag or scroll on the picture or the trackpad. Double-tap one and it stays on, underlined, until you tap it again, put the phone away or lock the PC. Hold <b>⌫</b>, <b>Del</b>, an arrow or a volume key to repeat it.</p>
+      <p>In <b>Keys</b>, under the keys every program needs, are the usual ones of the program in front on the PC, such as Roblox Studio, VS Code, a browser or Blender. They follow when you change programs, and are not there for a program Tether has no keys for.</p>
+      <p><b>Keys &gt; Windows</b> lists the open windows. Tap one to bring it to the front, or tap the magnifier next to it to zoom in on it as well.</p>
+      <p><b>Keys &gt; Add a shortcut</b> makes a button of your own: choose the keys, give it a name. Up to 12, kept on this phone only.</p>
+      <p><b>Keys &gt; Hold</b> keeps the left button pressed until you tap it again, <b>Hold middle</b> the middle one: then a slide turns or moves the view in a 3D program. Both let go by themselves if the phone loses the PC.</p>
+      <p><b>Keys &gt; F keys</b> has F1 to F12; swipe that row sideways.</p>
+    </details>
+    <details><summary>Sending and getting<svg class="ic"><use href="#i-down"/></svg></summary>
+      <p><b>Send</b> has a box to write or dictate in. <b>Paste</b> puts the text where the PC's caret is, <b>Paste + Enter</b> presses Enter after it, <b>Clipboard only</b> leaves it ready for Ctrl+V. The text stays in the box until it has gone out, also when the connection breaks, and is never saved.</p>
+      <p><b>Send &gt; Paste from iPhone</b> pastes what you copied on the phone straight into the PC, and so does the clipboard button above the phone keyboard. The iPhone asks first: tap its <b>Paste</b> bubble. The text is on the PC's clipboard too afterwards.</p>
+      <p><b>Send &gt; Choose photos or files</b> sends them to the PC, one after another, up to 2 GB each. You can close Send meanwhile; keep Tether open until the button stops counting.</p>
+      <p><b>Send &gt; Get clipboard</b> shows the text you copied on the PC; a second tap copies it to the phone. <b>Screenshot</b> fetches a full-size picture of the PC's screen to save or share. Both are gone when you close Send.</p>
+    </details>
+    <details><summary>Sound<svg class="ic"><use href="#i-down"/></svg></summary>
+      <p><b>Sound</b> plays what the PC's speakers play. On iPhone, if you hear nothing, flip the silent switch off or turn the volume up. After a phone call or Siri it may take one tap anywhere to start again.</p>
+    </details>
+    <details><summary>Trouble<svg class="ic"><use href="#i-down"/></svg></summary>
+      <p><b>Not connected?</b> Tether tries again by itself, <b>Try now</b> does it at once. What you press meanwhile doesn't reach the PC and isn't sent later. Is the PC on, is Tether turned on, and is the phone on your home Wi-Fi?</p>
+      <p>The phone still says <b>not private</b>? Sign out in Settings, then tap <b>Remove the "not private" warning</b> on the sign-in page.</p>
+      <p>If the PC is <b>locked</b> or asks for permission, the phone can't see or answer that: do it at the PC. <b>Settings &gt; This PC</b> locks the PC, turns its screens off or puts it to sleep, each after a second tap. From the phone you can't unlock it or wake it up.</p>
+      <p><b>Quality &gt; Auto</b> lowers the picture quality when the Wi-Fi can't keep up and raises it again when it can.</p>
+      <p><b>Stats</b> shows the frame rate, data rate, <b>H.264</b> (sharp, hardware video) or <b>JPEG</b>, and the delay to the PC and back. JPEG on an iPhone means the one-time certificate setup on the sign-in page isn't done yet.</p>
+      <p>Your phone's screen stays on while this is open, starting at your first tap if the phone needs one. In Low Power Mode or on older iOS this can pause music playing on the phone. When the PC can't be reached for 2 minutes, the screen may go dark as usual.</p>
+    </details>
   </section>
 
   <section id="install" class="sheet tall guide" tabindex="-1" aria-label="Full screen on iPhone" hidden>
@@ -292,14 +303,14 @@
   </section>
 
   <nav id="dock" aria-label="Controls">
-    <button id="modeBtn" class="tool"><svg class="ic"><use href="#i-tap"/></svg><span>Tap</span></button>
+    <button id="modeBtn" class="tool" aria-pressed="true"><svg class="ic"><use href="#i-tap"/></svg><span>Touch</span></button>
     <button id="typeBtn" class="tool"><svg class="ic"><use href="#i-kbd"/></svg><span>Type</span></button>
     <button id="keysBtn" class="tool" aria-expanded="false" aria-controls="keys"><svg class="ic"><use href="#i-grid"/></svg><span>Keys</span></button>
     <button id="sendBtn" class="tool" aria-expanded="false" aria-controls="send" hidden><svg class="ic"><use href="#i-send"/></svg><span>Send</span></button>
     <button id="tasteBtn" class="tool" aria-expanded="false" aria-controls="taste" hidden><svg class="ic"><use href="#i-taste"/></svg><span>Taste</span><i id="tasteNum" aria-hidden="true" hidden></i></button>
     <button id="soundBtn" class="tool"><svg class="ic"><use href="#i-mute"/></svg><span>Sound</span></button>
     <button id="moreBtn" class="tool" aria-expanded="false" aria-controls="more"><svg class="ic"><use href="#i-gear"/></svg><span>Settings</span></button>
-    <button id="hideBtn" class="tool"><svg class="ic"><use href="#i-down"/></svg><span>Hide</span></button>
+    <button id="hideBtn" class="tool"><svg class="ic"><use href="#i-down"/></svg><span>Hide bar</span></button>
   </nav>
   <!-- shown in place of the dock while the phone keyboard is up -->
   <div id="strip" role="group" aria-label="PC keys" hidden>

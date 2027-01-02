@@ -28,6 +28,8 @@
  <div class="ov" id="onview" hidden>
   <section class="card" id="codecard" aria-labelledby="codeh">
    <h2 class="sr" id="codeh">Connect a phone</h2>
+   <button class="foldbtn" id="another" type="button" aria-expanded="false" aria-controls="codebody" hidden><span>Connect another phone</span><svg class="ic" data-ic="down"></svg></button>
+   <div id="codebody">
    <p class="hint" id="codehint"></p>
    <p class="hint" id="viewonly" hidden>Phones can watch but not control this PC.</p>
    <div class="codes" id="codes">
@@ -43,6 +45,24 @@
     <button class="btn small" id="copyurl" type="button" aria-label="Copy the address">Copy</button>
    </div>
    <p class="hint" id="nethint" hidden></p>
+   </div>
+  </section>
+
+  <section class="card helpcard" id="helpcard">
+   <h2><button class="foldbtn" id="helpbtn" type="button" aria-expanded="false" aria-controls="help"><span>First time with an iPhone? It warns once; here is how to go on.</span><svg class="ic" data-ic="down"></svg></button></h2>
+   <div id="help" hidden>
+    <div class="tls">
+     <h3>Just connect</h3>
+     <ol>
+      <li>Scan the code. Safari says that the connection is not private, because this PC made its own certificate. Tap <b>Show Details</b>.</li>
+      <li>Tap <b>visit this website</b>. On Android: <b>Advanced</b>, then <b>Proceed</b>.</li>
+     </ol>
+     <h3>Stop the warning for good</h3>
+     <p>In Safari, type the address instead of scanning the code. The page that asks for the PIN has these steps too, under <b>Remove the &ldquo;not private&rdquo; warning</b>. The phone shows this app by its old name, <b>PhoneRemote</b>.</p>
+     <!--STEPS-->
+    </div>
+    <p class="hint" id="firewall"></p>
+   </div>
   </section>
 
   <section class="card" id="phonecard" aria-labelledby="phoneh">
@@ -52,34 +72,13 @@
    <p class="hint" id="away" hidden></p>
    <p class="hint" id="newcodes" hidden>Disconnecting a phone also makes a new PIN and QR code.</p>
   </section>
-
-  <section class="card helpcard" id="helpcard">
-   <h2><button class="foldbtn" id="helpbtn" type="button" aria-expanded="false" aria-controls="help"><span>Set up an iPhone, or stop its warning</span><svg class="ic" data-ic="down"></svg></button></h2>
-   <div id="help" hidden>
-    <ol>
-     <li>Connect the phone to the same Wi-Fi as this PC. Open <b>Safari</b> and type the address above exactly as shown. <span class="tls">Don&rsquo;t scan the code yet: it signs in at once and skips the setup.</span></li>
-     <li class="tls">The first time, it warns that the connection is not private, because this PC made its own certificate. Only this once, tap <b>Show Details</b>, then <b>visit this website</b>. On Android: <b>Advanced</b>, then <b>Proceed</b>.</li>
-     <li class="tls">On the sign-in page, tap <b>Remove the &ldquo;not private&rdquo; warning</b> and follow all 6 steps there: remove the old profile, download, compare, install, turn on trust, check.</li>
-     <li class="tls">For the compare step: the certificate&rsquo;s <span class="nobr">SHA-256</span> on the phone must be this one. If it isn&rsquo;t, don&rsquo;t install it.
-      <code class="finger copyable" id="finger"></code></li>
-     <li class="tls">For the trust step, which is easy to miss: on the iPhone, open Settings &gt; General &gt; About &gt; <b>Certificate Trust Settings</b> and turn on <b>PhoneRemote local CA</b>.</li>
-    </ol>
-    <h3 class="tls">Still a warning?</h3>
-    <ul class="tls">
-     <li>Check that the trust switch is on.</li>
-     <li>An older certificate may be on the phone. Remove every PhoneRemote profile in Settings &gt; General &gt; <b>VPN &amp; Device Management</b>, then do all 6 steps again. Until they are done, the phone may warn.</li>
-     <li>If it still warns after that, something is wrong. Don&rsquo;t tap past it, and don&rsquo;t enter the PIN.</li>
-    </ul>
-    <p class="hint" id="firewall"></p>
-   </div>
-  </section>
  </div>
 </div></main>
 <footer id="foot" hidden><button class="btn wide" id="off" type="button">Turn off</button></footer>
 <div class="sr" id="say" role="status" aria-live="polite"></div>
 <script>/*SUITE_ICONS*/</script>
 <script>/*SUITE_JS*/</script>
-<script>window.TETHER_STATE=/*DATA*/null;/*EXTRA*/</script>
+<script>window.TETHER_STATE=/*DATA*/null;window.TETHER_ASK=/*ASK*/null;/*EXTRA*/</script>
 <script>/*JS*/</script>
 </body>
 </html>

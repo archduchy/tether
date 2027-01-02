@@ -20,6 +20,8 @@ from ctypes import wintypes as W
 from pathlib import Path
 
 from . import clip, suitewin
+from . import consent as co
+from . import message as msg
 from .about import APP_ID, ICON, ICON_PHONE, LAUNCHER, NAME, ROOT
 from .control import ID, Control
 from .shellwin import ShellError
@@ -33,7 +35,7 @@ LOOK_EVERY = 5  # seconds between two looks for other PhoneRemote servers
 FREE_SECONDS = 105  # a second start waits this long for the first one to end: longer than the kit may take to end the window's program (90 + 10)
 WAIT_SECONDS = 120  # so long the icon says that it waits for the Wi-Fi, and so long a start with Windows tries again
 AGAIN_SECONDS = 15  # between two of those tries
-IN_ORDER = ("turn_on", "turn_off", "copy")  # one after another, as clicked: the last one decides
+IN_ORDER = ("turn_on", "turn_off", "copy", "agree", "decline")  # one after another, as clicked: the last one decides
 
 _u = ctypes.WinDLL("user32", use_last_error=True)
 _k = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -57,7 +59,7 @@ class Window(suitewin.Window):
     stays on; quit(), a close message from another program and signing out end both."""
     parts = {"tray": True, "startup": True, "text": True, "size": True}
 
-    def __init__(self, data: Path = ROOT / "data", hidden=False, put=None, **more):
+    def __init__(self, data: Path = ROOT / "data", hidden=False, put=None, consent=None, **more):
         self.data, self.hidden = Path(data), hidden
         self.data.mkdir(parents=True, exist_ok=True)
         self.log_lock = threading.Lock()
@@ -69,7 +71,11 @@ class Window(suitewin.Window):
         self.look_load()
         if hidden and put is None:
             put = lambda _text, _secret: False
-        self.control = Control(self.data, self.push, put or self._copy, log=self.log, **more)
+        self.messages = msg.Messages(self.log, self.forward)
+        self.told: list[str] = []  # the messages a check's window would have shown
+        self.opened = 0            # and how often it would have opened the folder
+        consent = consent or co.Consent(self.data / co.FILE, () if hidden else co.cert_dirs(), self.log)
+        self.control = Control(self.data, self.push, put or self._copy, consent, lambda: self.tell(msg.CONNECTED), log=self.log, **more)
         self.blocked: list[str] = []
         self.refused = 0
         self.push_lock = threading.Lock()
@@ -144,7 +150,7 @@ class Window(suitewin.Window):
         known = self.win_allowed(name, args)
         if known is not None:
             return known
-        if name in ("state", "turn_on", "turn_off", "disconnect_all", "quit"):
+        if name in ("state", "turn_on", "turn_off", "disconnect_all", "quit", "agree", "decline", "open_folder"):
             return not args
         if len(args) != 1 or type(args[0]) is not str:
             return False
@@ -174,6 +180,20 @@ class Window(suitewin.Window):
         """Only for a click in this window: nothing else in front may make it write to the clipboard."""
         return _u.GetForegroundWindow() == self.hwnd and clip.put(text, secret)
 
+    def tell(self, text: str) -> None:
+        """A message of Windows' own, also while the window is put away. Clicking it brings the window: there is "Disconnect"."""
+        if self.hidden:
+            self.told.append(text)
+        else:
+            self.messages.show(text)
+
+    def open_folder(self) -> bool:
+        """This program's folder in the Explorer, for the start file in it."""
+        self.opened += 1
+        if not self.hidden:
+            os.startfile(str(ROOT) + os.sep)
+        return True
+
     def look_out(self) -> None:
         while not self.closed.wait(LOOK_EVERY):
             if self.control.status in ("off", "on") and not _u.IsIconic(self.hwnd) and not (self.more and self.more.away):
@@ -202,11 +222,11 @@ class Window(suitewin.Window):
         s = self.control.state()
         rows = [{"id": "state", "text": icon_text(s), "off": True}, {"id": "qr", "text": "Show the QR code"},
                 {"id": "on", "text": "Turn on"} if s["status"] in ("off", "stopping") else {"id": "off", "text": "Turn off"}]
-        return [*rows, {"id": "all", "text": "Disconnect all"}] if s["phones"] or s["away"] else rows
+        return [*rows, {"id": "all", "text": "Disconnect all" + (", also those away" if s["away"] else "")}] if s["phones"] or s["away"] else rows
 
     def tray_click(self, item: str) -> None:
-        if item in ("on", "qr"):
-            self.control.turn_on()
+        if item in ("on", "qr") and not self.control.turn_on() and item == "on" and self.control.ask:
+            self.forward()  # the question is in the window
         if item == "qr":
             self.forward()
             self.shell.post("js", code="window.tether&&window.tether.codes();0")
@@ -222,6 +242,8 @@ class Window(suitewin.Window):
         while self.control.turn_on():
             while self.control.status == "starting" and not self.closed.wait(0.2):
                 pass
+            if self.control.status == "on":
+                self.tell(msg.STARTED)
             if self.control.status != "off" or not self.control.fail or time.monotonic() > end or self.closed.wait(AGAIN_SECONDS):
                 return
             if self.control.status != "off" or not self.control.fail:
@@ -327,6 +349,7 @@ class Window(suitewin.Window):
         finally:
             self.closed.set()
             self.control.close()  # whatever closed the window
+            self.messages.close()
             if self.mutex:
                 _k.CloseHandle(self.mutex)
                 self.mutex = None
@@ -395,6 +418,15 @@ class Api(suitewin.WinApi):
     def copy(self, what):
         return self._do(self._win.control.copy, what)
 
+    def agree(self):
+        return self._do(self._win.control.agree)
+
+    def decline(self):
+        return self._do(self._win.control.decline)
+
+    def open_folder(self):
+        return self._do(self._win.open_folder)
+
     def quit(self):
         return self._do(lambda: self._win.quit() or True)
 
@@ -420,13 +452,23 @@ def find_window(app_id: str) -> int:
     return found[0] if found else 0
 
 
+def phone_steps() -> str:
+    """The steps that stop the phone's warning for good, as the phone shows them (static/index.html): one text for both."""
+    page = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+    text = re.search(r"<!--steps-->(.*?)<!--/steps-->", page, re.S).group(1)
+    text = re.sub(r"<!--finger-->.*?<!--/finger-->", '<code class="finger copyable" id="finger"></code>', text, flags=re.S)
+    text = re.sub(r"<!--phone-->.*?<!--/phone-->", "", text, flags=re.S)
+    return re.sub(r"<a [^>]*>(.*?)</a>", r"<b>\1</b>", text, flags=re.S)
+
+
 def build_page(look: str, state: dict | None, extra: str = "") -> str:
     """look: the classes of <html>. One pass: nothing in what is put in is looked at again."""
     def read(name):
         return (PAGE / name).read_text(encoding="utf-8")
     data = json.dumps(state).replace("<", "\\u003c")
     parts = {**suitewin.page_parts(), "/*CSS*/": read("tether.css"), "/*DATA*/null": data,
-             "/*EXTRA*/": extra, "/*JS*/": read("tether.js"), "THEME": look}
+             "/*EXTRA*/": extra, "<!--STEPS-->": phone_steps(),
+             "/*ASK*/null": json.dumps({"text": co.TEXT, "yes": co.YES, "no": co.NO}), "/*JS*/": read("tether.js"), "THEME": look}
     return re.sub("|".join(re.escape(k) for k in parts), lambda m: parts[m.group()], read("index.html"))
 
 
@@ -439,7 +481,8 @@ def icon_text(s: dict, late=False) -> str:
     """What the icon beside the clock says about this state. late: the wait for the Wi-Fi is over. Never a code or address."""
     names = [p["name"] for p in s["phones"]]
     if s["status"] == "off":
-        return f"{NAME} is off" + (" because of a problem. Click to see it." if s["fail"] else "")
+        return f"{NAME} is off" + (" until you have answered a question. Click to see it." if s["ask"] else
+                                   " because of a problem. Click to see it." if s["fail"] else "")
     if s["status"] != "on":
         return f"{NAME} is " + ("starting" if s["status"] == "starting" else "turning off")
     if names:

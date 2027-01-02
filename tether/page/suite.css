@@ -19,7 +19,7 @@
  --lgsheen:linear-gradient(135deg,rgba(255,255,255,.12),rgba(255,255,255,.02) 38%,rgba(255,255,255,0) 62%,rgba(255,255,255,.045));
  --lgspot:rgba(255,255,255,.14);--lgdrop:0 10px 30px rgba(0,0,0,.42);
  --ctl:rgba(255,255,255,.075);--ctlh:rgba(255,255,255,.13);--ctlsh:inset 0 1px 0 rgba(255,255,255,.20),inset 0 0 0 1px rgba(255,255,255,.08);
- --menu:rgba(30,30,36,.74);--menuink:#f2f2f5;--menuh:rgba(255,255,255,.12);
+ --menu:rgba(30,30,36,.74);--menued:#1b1b20;--menuink:#f2f2f5;--menuh:rgba(255,255,255,.12);
  --menush:0 0 0 .5px rgba(255,255,255,.16),inset 0 1px 0 rgba(255,255,255,.12),0 18px 50px rgba(0,0,0,.45);
  /* Lucide (ISC License), for the places CSS draws an icon */
  --ic-updown:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='14' height='14' fill='none' stroke='%238e8e93' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15l5 5l5-5M7 9l5-5l5 5'/%3E%3C/svg%3E");
@@ -43,7 +43,7 @@
  --lgsheen:linear-gradient(135deg,rgba(255,255,255,.5),rgba(255,255,255,.1) 40%,rgba(255,255,255,0) 62%,rgba(255,255,255,.25));
  --lgspot:rgba(255,255,255,.55);--lgdrop:0 8px 24px rgba(0,0,0,.12);
  --ctl:rgba(60,60,90,.085);--ctlh:rgba(60,60,90,.14);--ctlsh:inset 0 0 0 1px rgba(40,40,70,.2),inset 0 2px 0 -1px rgba(255,255,255,.75);
- --menu:rgba(255,255,255,.8);--menuink:#1d1d1f;--menuh:rgba(0,0,0,.07);--menush:0 0 0 .5px rgba(0,0,0,.12),inset 0 1px 0 #fff,0 14px 40px rgba(0,0,0,.18)}
+ --menu:rgba(255,255,255,.8);--menued:#fcfcfd;--menuink:#1d1d1f;--menuh:rgba(0,0,0,.07);--menush:0 0 0 .5px rgba(0,0,0,.12),inset 0 1px 0 #fff,0 14px 40px rgba(0,0,0,.18)}
 
 /* ---- page */
 *{box-sizing:border-box}
@@ -91,6 +91,10 @@ body.inactive .wtitle{color:var(--mute)}
 body.fs .fsbtn .co{display:inline}
 .lights{display:flex;gap:8px;width:70px;flex:none;justify-content:center;padding:4px 8px;border-radius:99px;--lgdrop:0 2px 8px rgba(0,0,0,.3)}
 .lights button{width:12px;height:12px;border-radius:50%;border:.5px solid rgba(0,0,0,.14);padding:0;display:grid;place-items:center;cursor:default}
+/* 24px to aim at, the dots stay as they are: 20 wide each, as they stand 20px apart, and the outer two reach 4px further out */
+.lights button{position:relative}
+.lights button::before{content:"";position:absolute;left:50%;top:50%;width:20px;height:24px;transform:translate(-50%,-50%)}
+.lights button:first-child::before{left:calc(50% - 2px);width:24px}.lights button:last-child::before{left:calc(50% + 2px);width:24px}
 .lights .m{background:#febc2e}.lights .z{background:#28c840}.lights .c{background:#ff5f57}
 .lights svg{width:8px;height:8px;opacity:0;fill:none;stroke:rgba(0,0,0,.55);stroke-width:1.1;stroke-linecap:round}
 .lights .f{fill:rgba(0,0,0,.55);stroke:none}
@@ -104,7 +108,16 @@ body:is(.maxed,.fs) .rz{display:none}
 .tright{grid-column:3;justify-self:end;display:flex;align-items:center;gap:8px}
 .tabs{display:flex;padding:3px;border-radius:99px;min-width:0;overflow-x:auto;overflow-y:hidden}
 .tabs::-webkit-scrollbar{width:0;height:0}
-.tabs.ovf{-webkit-mask-image:linear-gradient(90deg,transparent,#000 22px,#000 calc(100% - 22px),transparent);mask-image:linear-gradient(90deg,transparent,#000 22px,#000 calc(100% - 22px),transparent)}
+/* wider than its room: a small arrow, as in menus, at each side where it goes on; the tabs are gone where it stands and fade in beside it. The two
+   circles keep the arrows out of that. .slim: too narrow for arrows, the fade alone */
+.tabs.ovf{--ends:radial-gradient(circle at 12px 50%,var(--dotl,transparent) 8.5px,transparent 9px),radial-gradient(circle at calc(100% - 12px) 50%,var(--dotr,transparent) 8.5px,transparent 9px),linear-gradient(90deg,var(--endl,#000) 23px,#000 42px,#000 calc(100% - 42px),var(--endr,#000) calc(100% - 23px));
+ scroll-padding-inline:44px;-webkit-mask-image:var(--ends);mask-image:var(--ends)}
+.tabs.goleft{--endl:transparent;--dotl:#000}.tabs.goright{--endr:transparent;--dotr:#000}
+.tabs.ovf.slim{--ends:linear-gradient(90deg,var(--endl,#000),#000 22px,#000 calc(100% - 22px),var(--endr,#000));scroll-padding-inline:0}
+.tabs .tabgo{position:sticky;z-index:2;flex:none;width:0;pointer-events:none;opacity:0;transition:opacity .12s}
+.tabs .tabgo.l{left:0}.tabs .tabgo.r{right:0}.tabs.goleft .tabgo.l,.tabs.goright .tabgo.r{opacity:1}
+.tabs .tabgo .ic{position:absolute;top:50%;width:20px;height:20px;padding:5px;margin-top:-10px;border-radius:10px;background:var(--card);color:var(--mute);box-shadow:inset 0 0 0 2.5px var(--menuh)}
+.tabs .tabgo.l .ic{left:-1px}.tabs .tabgo.r .ic{right:-1px} /* 1px larger than the circles above all around: the disc stands on whole pixels, the circles up to half a pixel beside it */
 .tabs button{position:relative;z-index:1;border:0;background:none;color:var(--ink2);font-size:13px;font-weight:500;padding:5px 12px;border-radius:99px;white-space:nowrap;cursor:pointer}
 .tabs button:hover{background:rgba(255,255,255,.06)}
 .tabs button.on{background:none;color:var(--ink);-webkit-text-stroke:.35px currentColor}
@@ -116,7 +129,7 @@ body:is(.maxed,.fs) .rz{display:none}
 :is(.btn,.iconbtn,.pill,.x,.tabs button,.seg button){transition:transform .35s var(--spring),background-color .2s var(--ease)}
 :is(.btn,.iconbtn,.x,.tabs button,.seg button):active:not(:disabled,[aria-disabled=true]){transform:scale(.96)}
 .pill:active{transform:scale(.98)}
-:is(button,input,select,textarea):disabled,.btn[aria-disabled=true]{opacity:.45;cursor:default} /* aria-disabled: busy, but the focus stays on it */
+:is(button,input,select,textarea):disabled,.btn[aria-disabled=true],[data-off]{opacity:.45;cursor:default} /* aria-disabled: busy, but the focus stays on it; data-off: Suite.disable() with a reason */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:31px;padding:6px 14px;border:0;border-radius:99px;background-color:var(--ctl);background-image:var(--lgsheen);box-shadow:var(--ctlsh);color:var(--ink);font-size:13px;font-weight:500;line-height:1.45;white-space:nowrap;cursor:pointer}
 .btn:not(.primary,.danger):hover:not(:disabled,[aria-disabled=true]){background-color:var(--ctlh)}
 .btn.small{font-size:12px}
@@ -124,8 +137,8 @@ body:is(.maxed,.fs) .rz{display:none}
 :root.light .btn.primary:hover:not(:disabled,[aria-disabled=true]){background:color-mix(in srgb,var(--bluefill) 88%,#000)}
 .btn.danger{background:var(--red);color:#fff;box-shadow:none}
 .iconbtn{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;border-radius:50%;color:var(--ink);cursor:pointer;flex:none}
-.iconbtn:hover:not(:disabled){background-color:rgba(255,255,255,.12)}
-:root.light .iconbtn:hover:not(:disabled){background-color:rgba(255,255,255,.7)}
+.iconbtn:hover:not(:disabled,[data-off]){background-color:rgba(255,255,255,.12)}
+:root.light .iconbtn:hover:not(:disabled,[data-off]){background-color:rgba(255,255,255,.7)}
 .iconbtn.on{color:var(--blue);background-color:var(--fill)}
 .ic{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .x{display:grid;place-items:center;width:24px;height:24px;flex:none;border:0;border-radius:7px;padding:0;background:var(--fill);cursor:pointer}
@@ -142,11 +155,11 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none}
 .search input{flex:1;min-width:0;width:100%;min-height:0;height:100%;padding:0;border-radius:0;background:none;box-shadow:none}
 .search .ic{color:var(--mute)}
 input[type=search]::-webkit-search-decoration{-webkit-appearance:none}
-input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;width:14px;height:14px;flex:none;border-radius:50%;cursor:pointer;background:var(--ic-clear) center/contain no-repeat}
+input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;box-sizing:content-box;width:14px;height:14px;padding:5px;margin:-5px;margin-inline:-4px -2px;flex:none;border-radius:50%;cursor:pointer;background:var(--ic-clear) center/contain no-repeat content-box}
 kbd{font:11px var(--mono);color:var(--mute);background:var(--fill);border-radius:5px;padding:2px 6px;white-space:nowrap}
 select{appearance:none;height:31px;border:0;border-radius:99px;padding:0 28px 0 13px;font-size:13px;line-height:normal;max-width:100%;color:var(--ink);cursor:pointer;text-overflow:ellipsis;background-color:var(--ctl);background-image:var(--arr),var(--lgsheen);background-position:right 8px center,0 0;background-size:14px 14px,100% 100%;background-repeat:no-repeat;box-shadow:var(--ctlsh);transition:background-color .2s var(--ease)}
 select:hover:not(:disabled){background-color:var(--ctlh)}
-.pill select{height:auto;border-radius:0;padding:0 20px 0 0;background-color:transparent!important;background-image:var(--arr);background-position:right 0 center;background-size:14px 14px;box-shadow:none}
+.pill select{height:auto;border-radius:0;padding:5px 20px 5px 0;margin:-5px 0;background-color:transparent!important;background-image:var(--arr);background-position:right 0 center;background-size:14px 14px;box-shadow:none}
 .seg{position:relative;display:inline-flex;padding:2px;border-radius:99px;background:var(--fill);box-shadow:var(--ctlsh)}
 .seg button{position:relative;z-index:1;border:0;background:none;border-radius:99px;padding:4px 12px;font-size:12.5px;font-weight:500;color:var(--ink2);white-space:nowrap;cursor:pointer}
 .seg button.on{color:var(--ink)}
@@ -155,6 +168,7 @@ select:hover:not(:disabled){background-color:var(--ctlh)}
 .seg.gliding button.on{background:none;box-shadow:none}
 .switch{position:relative;width:30px;height:18px;flex:none;border:0;border-radius:9px;padding:0;background:var(--fill);cursor:pointer;transition:background-color var(--oa-t-small) var(--oa-ease)}
 .switch::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform var(--oa-t-small) var(--oa-ease)}
+.switch::before{content:"";position:absolute;inset:min(0px,(100% - 24px)/2) 0} /* 24px to aim at */
 .switch[aria-checked=true]{background:var(--green)}
 .switch[aria-checked=true]::after{transform:translateX(12px)}
 :where(input:is([type=checkbox],[type=radio])){appearance:none;flex:none;width:17px;height:17px;margin:0;border:0;border-radius:5px;background:var(--fill) center/12px no-repeat;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 22%,transparent);vertical-align:-3px;cursor:pointer}
@@ -164,6 +178,10 @@ select:hover:not(:disabled){background-color:var(--ctlh)}
 input[type=range]{appearance:none;width:clamp(90px,16vw,190px);height:4px;border-radius:9px;cursor:pointer;background:linear-gradient(90deg,var(--blue) var(--p,100%),var(--fill) var(--p,100%))}
 input[type=range]::-webkit-slider-thumb{appearance:none;width:18px;height:18px;border-radius:50%;background:linear-gradient(180deg,rgba(255,255,255,.96),rgba(228,232,255,.78));box-shadow:inset 0 1px 0 #fff,inset 0 -2px 4px rgba(120,140,200,.28),0 0 0 .5px rgba(0,0,0,.25),0 3px 10px rgba(0,0,0,.45);transition:transform .3s var(--spring)}
 input[type=range]:active::-webkit-slider-thumb{transform:scale(1.3)}
+/* 24px to aim at, the picture stays. Sliders in the kit's own rows have it; .aim24 gives it to any other slider, small button, fold or link of an
+   app that has that much room around it: two areas must never overlap */
+.aim24,:is(.setrow,.dialog,.titlerow) input[type=range]{position:relative}
+.aim24::before,:is(.setrow,.dialog,.titlerow) input[type=range]::before{content:"";position:absolute;inset:min(0px,(100% - 24px)/2)}
 
 /* ---- focus: blue, inside the control, not after a press with the mouse (html.bym, set by suite.js) */
 :is(button,select,input,textarea,[tabindex]:not([tabindex="-1"])):focus-visible{outline:2px solid color-mix(in srgb,var(--blue) 80%,transparent);outline-offset:-2px}
@@ -194,16 +212,19 @@ table.sheet{border-collapse:collapse;width:100%;font-size:13.5px;background:var(
 .meter{height:7px;border-radius:99px;background:var(--soft);box-shadow:inset 0 0 0 1px var(--rim);overflow:hidden}
 .meter i{display:block;height:100%;width:var(--p,0%);border-radius:99px;background:var(--blue);transition:width var(--oa-t-warp) var(--oa-ease)}
 .empty{color:var(--mute);padding:26px 4px;margin:0}
+.emptyplace{display:flex;flex-direction:column;align-items:center;gap:6px;padding:32px 16px;text-align:center;color:var(--mute);font-size:13px;overflow-wrap:anywhere} /* Suite.empty() */
+.emptyplace b{color:var(--ink);font-size:15px;font-weight:600;letter-spacing:-.01em}.emptyplace p{margin:0;max-width:46ch}.emptyplace .btn{margin-top:10px}
 .fail b{color:var(--badfg);font-weight:600}.fail span{display:block;color:var(--mute);font-size:12.5px}
 
 /* ---- the app's own menu: for selects, buttons and a right click */
-.menu{position:fixed;z-index:310;display:flex;flex-direction:column;gap:1px;padding:5px;border-radius:13px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;outline:0;font:13px/1.35 var(--sans);background:var(--menu);color:var(--menuink);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:var(--menush)}
+.menu{position:fixed;z-index:310;display:flex;flex-direction:column;gap:1px;padding:5px;border-radius:13px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scroll-padding-block:calc(var(--find,0px) + 26px) 26px;outline:0;font:13px/1.35 var(--sans);background:var(--menu);color:var(--menuink);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:var(--menush)}
 .menu .item{position:relative;z-index:1;flex:none;display:flex;align-items:center;gap:8px;padding:6px 10px 6px 8px;border-radius:8px;cursor:default;white-space:nowrap}
 .menu .item span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .menu .item .ic{width:14px;height:14px}
 .menu .tick{color:var(--blue);opacity:0}
 .menu .item small{margin-left:12px;font-size:11.5px;color:var(--mute);font-variant-numeric:tabular-nums}
-.menu .find{position:sticky;top:0;z-index:2;flex:none;margin-bottom:4px;background-color:var(--card)}
+.menu .item .msub{margin:0 -4px 0 4px;color:var(--mute)} /* a list opens beside it */
+.menu .find{position:sticky;top:0;z-index:3;flex:none;margin-bottom:4px;background-color:var(--card)}
 .menu .item.sel{background:color-mix(in srgb,var(--blue) 22%,transparent)}
 .menu .item.sel .tick{opacity:1}
 .menu .item.sel.act{background:color-mix(in srgb,var(--blue) 34%,transparent)}
@@ -211,10 +232,13 @@ table.sheet{border-collapse:collapse;width:100%;font-size:13.5px;background:var(
 .menu .item.danger{color:var(--badfg)}
 .menu .item[aria-disabled=true]{opacity:.45}
 .menu .hl{position:absolute;z-index:0;left:0;top:0;border-radius:8px;pointer-events:none;background:var(--menuh);transition:transform var(--oa-t-warp) var(--oa-ease)}
-.menu .more{position:sticky;z-index:2;flex:none;height:0;margin-bottom:-1px;pointer-events:none;opacity:0;transition:opacity .12s}
-.menu .more.on{opacity:1}.menu .more.up{top:0}.menu .more.down{bottom:0;margin:-1px 0 0}
-.menu .more .ic{position:absolute;left:50%;width:14px;height:14px;padding:2px;margin-left:-9px;border-radius:9px;background:var(--card);color:var(--mute);box-shadow:0 0 0 1px var(--menuh)}
-.menu .more.up .ic{top:0;transform:rotate(180deg)}.menu .more.down .ic{bottom:0}
+.menu .menu-edge{position:sticky;z-index:2;flex:none;height:0;margin-bottom:-1px;pointer-events:none;opacity:0;transition:opacity .12s}
+.menu .menu-edge.on{opacity:1}.menu .menu-edge.up{top:0}.menu .menu-edge.down{bottom:0;margin:-1px 0 0}
+.menu .menu-edge .ic{position:absolute;left:50%;width:18px;height:18px;padding:4px;margin-left:-9px;border-radius:9px;background:var(--card);color:var(--mute);box-shadow:0 0 0 1px var(--menuh)}
+.menu .menu-edge::before{content:"";position:absolute;left:-5px;right:-5px} /* the rows are gone where the arrow stands, and above a search field. --menued: what --menu looks like on a page, but solid */
+.menu .menu-edge.down::before{bottom:-5px;height:38px;background:linear-gradient(0deg,var(--menued) 24px,transparent)}
+.menu .menu-edge.up::before{top:calc(-5px - var(--find,0px));height:calc(38px + var(--find,0px));background:linear-gradient(180deg,var(--menued) calc(100% - 14px),transparent)}
+.menu .menu-edge.up .ic{top:0;transform:rotate(180deg)}.menu .menu-edge.down .ic{bottom:0}
 .menu hr{border:0;border-top:1px solid var(--menuh);margin:4px 8px;width:calc(100% - 16px)}
 .menu .head{padding:6px 10px 3px 8px;font-size:11.5px;color:var(--mute)}
 
@@ -225,9 +249,12 @@ table.sheet{border-collapse:collapse;width:100%;font-size:13.5px;background:var(
 .dialog.wide{width:min(1000px,100%)}
 .dialog .body{overflow:auto;min-height:0;margin:-4px;padding:4px} /* 4px: room for the ring of a button at its edge */
 .dialog .ask{margin:0 0 18px;font-size:14.5px;line-height:1.5;white-space:pre-wrap}
+/* Suite.dialog({foot}): under the body, never scrolled away; the line only while the body can scroll */
+.dialog>.dlgfoot{position:relative;flex:none;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-top:8px;padding-top:14px}
+.dialog>.dlgfoot.ruled::before{content:"";position:absolute;left:0;right:0;top:0;border-top:1px solid var(--line)}
 .dialog .btns{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
 .toasts{position:fixed;right:16px;z-index:300;display:flex;flex-direction:column;gap:8px;align-items:flex-end;pointer-events:none}
-.toast{pointer-events:auto;display:flex;align-items:center;gap:12px;max-width:420px;padding:9px 14px;border-radius:12px;font-size:13px;background:var(--pop);color:var(--ink);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);box-shadow:0 0 0 1px var(--rim),0 8px 24px rgba(0,0,0,.3);border-left:3px solid var(--blue)}
+.toast{pointer-events:auto;display:flex;align-items:center;gap:12px;max-width:min(420px,100vw - 32px);padding:9px 14px;border-radius:12px;font-size:13px;background:var(--pop);color:var(--ink);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);box-shadow:0 0 0 1px var(--rim),0 8px 24px rgba(0,0,0,.3);border-left:3px solid var(--blue)}
 .toast[data-k=ok]{border-left-color:var(--green)}.toast[data-k=warn]{border-left-color:var(--orange)}.toast[data-k=error]{border-left-color:var(--red)}
 .rim{position:fixed;pointer-events:none}
 .leaving{pointer-events:none!important}
@@ -239,13 +266,20 @@ table.sheet{border-collapse:collapse;width:100%;font-size:13.5px;background:var(
 .setrow .lab{font-weight:500}
 .setrow .hint{color:var(--mute);font-size:12.5px;margin-top:2px;max-width:380px}
 .setrow .ctl{display:flex;align-items:center;gap:8px;flex:none}
+/* a row with more than one switch or one button: the text keeps 220px, or its own width when it is shorter; what doesn't fit beside it
+   goes below, at the left, over as many lines as it takes. :where(): an app's own .setrow rules still win.
+   A box of an app's own alone in .ctl may mean a row in a column: there the text stays as wide as the row */
+.setrow:where(:has(>.ctl):not(:has(>.ctl>:is(.switch,.btn,.iconbtn):only-child))){flex-wrap:wrap;gap:10px 16px}
+.setrow:where(:has(>.ctl):not(:has(>.ctl>:is(.switch,.btn,.iconbtn):only-child)))>:where(:first-child){flex:1 1 220px;flex-basis:calc-size(max-content,min(size,220px));max-width:max-content}
+.setrow:where(:has(>.ctl>:only-child:not(.seg,.pill,input,select,.switch,.btn,.iconbtn)))>:where(:first-child){max-width:none}
+.setrow:where(:has(>.ctl):not(:has(>.ctl>:is(.switch,.btn,.iconbtn):only-child)))>.ctl{flex:0 1 auto;flex-wrap:wrap;min-width:0}
 
 /* ---- the sheet with all keys (Suite.keys) */
 .keys{columns:300px 3;column-gap:28px}
 .keys section{break-inside:avoid;margin-bottom:16px}
 .keys h4{margin:0 0 6px;font:600 12.5px var(--sans);color:var(--mute)}
 .keyrow{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:4px 0}
-.keyrow span:last-child{display:flex;gap:4px;flex:none}
+.keyrow span:last-child{display:flex;align-items:baseline;gap:4px;flex:none}.keyrow small{color:var(--mute)}
 
 /* ---- less motion, less glass, forced colours */
 :root.oa-reduced *,:root.oa-reduced ::before,:root.oa-reduced ::after{transition:none!important;animation:none!important}

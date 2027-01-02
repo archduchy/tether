@@ -22,7 +22,7 @@ try {
     const check = async (what, work) => { try { await work(); assert.deepEqual(await p.eval(CHECK), []); done++; } catch (e) { failed.push(`${size}, ${what}: ${e.message.split('\n').slice(0, 9).join(' ')}`); } };
     const inDock = await p.eval(`document.querySelector('#tasteBtn').offsetWidth>0`);
     await check('the way in', async () => {
-      assert.equal(inDock, Math.min(w, h) >= 372); await shot('1-dock');
+      assert.equal(inDock, Math.min(w, h) >= 372, 'boards wait, so it is in the bar'); await shot('1-dock');
       if (inDock) await tap('#tasteBtn'); else { await tap('#moreBtn'); await sleep(300); await tap('#tasteRow'); }
       await sleep(500); assert.equal(await p.eval(`document.querySelectorAll('.t-board img').length`), 8);
     });

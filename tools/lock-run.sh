@@ -6,7 +6,7 @@ PY="C:/Users/you/AppData/Local/Programs/Python/Python310/python.exe"
 SHOTS="${SHOTS:-D:/claude/PhoneRemote/docs/shots-look-2026-12-24}"   # SHOTS=<folder> for other pictures
 # waits up to an hour for the lock and always gives it back
 # HAVE_LOCK=1: the caller holds it already, for several parts in one turn
-hold() { who=$1; shift; if [ -n "$HAVE_LOCK" ]; then "$@"; return; fi; sh "D:/claude/claude app/work/shell/with-lock.sh" --free --beside --min 5 "Tether: $who" "$@"; }
+hold() { who=$1; shift; if [ -n "$HAVE_LOCK" ]; then "$@"; return; fi; sh "D:/claude/claude app/work/shell/with-lock.sh" --free --beside --min 5 "Tether: $who [silent]" "$@"; }
 # Parts may overlap (--free): each has temporary folders, a window name and ports of its own
 case "$1" in window) export TETHER_TEST_PORT=8930 ;; checks) export TETHER_TEST_PORT=9300 ;; esac
 case "$1" in

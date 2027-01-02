@@ -504,7 +504,9 @@
 
   function entry() {
     const text = waits ? many(waits, 'board') + ' to look at' : 'Nothing waits for you';
-    if ($('tasteBtn').hidden === on) { $('tasteBtn').hidden = $('tasteRow').hidden = !on; root.classList.toggle('t-eight', on); }
+    // In the bar only while a board waits: the bar is full without it. In Settings always
+    $('tasteRow').hidden = !on;
+    if ($('tasteBtn').hidden === !!waits) { $('tasteBtn').hidden = !waits; root.classList.toggle('t-eight', !!waits); }
     $('tasteNum').hidden = !waits; $('tasteNum').textContent = waits > 99 ? '99+' : String(waits);
     $('tasteBtn').setAttribute('aria-label', 'Taste' + (waits ? ', ' + text : ''));
     $('tasteNote').textContent = text;

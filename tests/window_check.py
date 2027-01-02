@@ -20,7 +20,9 @@ sys.dont_write_bytecode = True
 from test_tether import STAND_IN  # noqa: E402
 from tether import child as ch  # noqa: E402
 from tether import winapi  # noqa: E402
+from tether import message  # noqa: E402
 from tether import window as tw  # noqa: E402
+from tether.consent import FILE, YES, Consent  # noqa: E402
 from tether.selftest import ASKED, Phone, clean, command, in_files, sign_out_window, spare_port, wait  # noqa: E402
 
 u = ctypes.WinDLL("user32")
@@ -106,6 +108,13 @@ class Hand:
             self.phone = Phone(self.port)
             check("a phone is connected", self.phone.sign_in(pin) == 200 and self.phone.connect()
                   and wait(lambda: len(self.c.state()["phones"]) == 1 and "iPhone" in self.body(), 8))
+
+    def shows_pin(self, pin, seconds=10):
+        """With a phone connected the codes are one line until somebody asks for them."""
+        if not wait(lambda: "Connectanotherphone" in self.body(), seconds) or pin in self.body():
+            return False
+        self.js("document.getElementById('another').click()")
+        return wait(lambda: pin in self.body(), 5)
 
     def close(self):
         u.PostMessageW(W.HWND(self.h), CLOSE, 0, 0)
@@ -221,7 +230,7 @@ def crashed(t):
             n += 1
             subprocess.run(["taskkill", "/PID", str(p), "/F"], capture_output=True, timeout=60, creationflags=0x08000000)
     check("this test's own page process was ended", n >= 1, n)
-    check("the page is there again and shows the same PIN", wait(lambda: t.me.ready.is_set(), 30) and wait(lambda: pin in t.body(), 10))
+    check("the page is there again and shows the same PIN", wait(lambda: t.me.ready.is_set(), 30) and t.shows_pin(pin))
     check("the server and the phone never noticed", t.c.pids() == pids and t.phone.closed is None and len(t.c.state()["phones"]) == 1)
     t.close()
     check("closing asks as usual", t.asks())
@@ -270,7 +279,7 @@ def secrets(t):
     check("their command lines can be read", all(lines.values()))
     check("no code on any of them", not any(s in x for x in lines.values() for s in (pin, url, "#k=")))
     first = (winapi.process(t.me.shell.pid) or {"argv": []})["argv"][1:]
-    check("the program gets its folder and its name, nothing else", first == [f"--user-data-dir={(t.me.data / '.window').resolve()}", f"--shell-name={t.me.app_id}"], len(first))
+    check("the program gets its folder and its name, and a check's is mute; nothing else", first == [f"--user-data-dir={(t.me.data / '.window').resolve()}", f"--shell-name={t.me.app_id}", "--mute-audio"], len(first))
     names = titles({*near, os.getpid()})
     check("the window's title is the name", tw.NAME in names)
     check("no code in the title of any window", not any(s in x for x in names for s in (pin, url)))
@@ -496,15 +505,48 @@ def quiet(t):
     t.pins.add(t.c.state()["codes"]["pin"])
     check("still no window", not t.there())
     check("the icon says that it is on", wait(lambda: stand(t, "state")["tip"].startswith(f"{tw.NAME} is on"), 6), stand(t, "state")["tip"])
+    check("Windows is told that it is on", wait(lambda: t.me.told, 6) and t.me.told == [message.STARTED], t.me.told)
     check("nobody is let in without the PIN", Phone(t.port).sign_in("00000000") == 401)
     stand(t, "click")
     check("a click brings the window with the PIN", wait(t.there, 8) and wait(lambda: t.c.state()["codes"]["pin"] in t.body(), 8))
+    check("and only once", t.me.told == [message.STARTED], t.me.told)
     pids = t.c.pids()
     t.me.quit()
     check("Quit ends it all", wait(t.ended_for_good, 15) and t.off_for_good(pids))
 
 
-AS_EVER = (asked, alone, stuck, crashed, lost, moved, secrets, calls, signout)  # the X ends the app
+def first(t):
+    """Never turned on before: one question, and without a yes there is no server, no code and no answer file."""
+    t.opens()
+    open_, answer = "document.querySelectorAll('.veil:not(.leaving) #agree').length", t.me.data / FILE
+    on = lambda: t.js("setTimeout(()=>document.getElementById('on').click(),50);1")
+    none = lambda: t.c.status == "off" and not t.c.pids() and not answer.exists() and not (t.me.data / "server.log").exists()
+    on()
+    check("turning on asks", wait(lambda: t.js(open_) == 1, 8) and "".join(YES.split()) in t.body())
+    check("nothing runs yet", none())
+    check("the answer that changes nothing has the focus", wait(lambda: t.js("document.activeElement.id") == "agreeno", 3), t.js("document.activeElement.id"))
+    t.js("document.activeElement.click()")
+    check("Not now: it goes, and nothing runs", wait(lambda: t.js(open_) == 0, 6) and none() and not t.c.ask)
+    on()
+    check("the next time it asks again", wait(lambda: t.js(open_) == 1, 8))
+    t.js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));1")
+    check("Esc is a no", wait(lambda: t.js(open_) == 0, 6) and none() and not t.c.ask)
+    on()
+    wait(lambda: t.js(open_) == 1, 8)
+    t.js("setTimeout(()=>document.getElementById('agreeyes').click(),50);1")
+    check("a yes turns it on", wait(lambda: t.c.status == "on", 60) and answer.exists(), t.c.state()["fail"])
+    t.pins.add(t.c.state()["codes"]["pin"])
+    t.js("setTimeout(()=>document.getElementById('off').click(),50);1")
+    check("off", wait(lambda: t.c.status == "off", 12))
+    on()
+    check("asked once: now it turns on at once", wait(lambda: t.c.status == "on", 60) and t.js(open_) == 0)
+    t.pins.add(t.c.state()["codes"]["pin"])
+    pids = t.c.pids()
+    t.close()
+    check("closes", wait(lambda: not t.there(), 12) and t.off_for_good(pids))
+
+
+AS_EVER = (first, asked, alone, stuck, crashed, lost, moved, secrets, calls, signout)  # the X ends the app
 PARTS = {f.__name__: f for f in (*AS_EVER, put_away, ended, outside, switch, quiet)}
 LOG = {"stuck": ["the window didn't answer: The window did not answer (js)"], "crashed": ["window: {'ev': 'page-gone'"], "lost": ["the window is gone", "window: its program had not ended after 1 s and was stopped"],
        "secrets": ["made up for this check: (hidden)"]}  # what else the log may hold
@@ -514,6 +556,8 @@ def one(name: str, data: Path) -> None:
     (data / "stand_in.py").write_text(STAND_IN, encoding="utf-8")
     home, port, looks, over = data / "data", spare_port(), [], threading.Event()
     home.mkdir()
+    if name != "first":
+        Consent(home / FILE).agree()
     if name == "moved":
         for n, d in OLD.items():
             (home / n).write_text(json.dumps(d), encoding="utf-8")
@@ -563,7 +607,14 @@ def one(name: str, data: Path) -> None:
     rest = [x for x in (f.read_text(encoding="utf-8").splitlines() if f.exists() else []) if x.strip() and not x.startswith("---")]
     want = LOG.get(name, [])
     check("the log says only what it should", all(any(x.startswith(w) for w in want) for x in rest) and bool(rest) == bool(want), "\n".join(rest[-12:]))
-    check("no PIN in any file it wrote", not (hands and in_files(home, sorted(hands[0].pins))))
+    found = []
+
+    def free_of_codes():
+        """Every file has to be read. One that the killed window program's helpers still hold is read once they let go."""
+        found[:] = in_files(home, sorted(hands[0].pins)) if hands else []
+        held = [b for b in found if b.startswith("unreadable: ")]
+        return not held or len(held) < len(found)
+    check("no PIN in any file it wrote", wait(free_of_codes, 15) and not found, found)
     if name == "moved":
         check("the same files afterwards", {n: json.loads((home / n).read_text(encoding="utf-8")) for n in OLD} == OLD,
               [(home / n).read_text(encoding="utf-8") for n in OLD])

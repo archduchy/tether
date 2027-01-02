@@ -17,6 +17,7 @@ from __future__ import annotations
 import collections
 import ctypes
 import os
+import struct
 import threading
 import time
 import traceback
@@ -55,6 +56,7 @@ for _n, _a, _r in (
         ("GetWindowPlacement", [W.HWND, _vp], W.BOOL), ("MonitorFromRect", [_rc, W.DWORD], W.HMONITOR),
         ("MonitorFromWindow", [W.HWND, W.DWORD], W.HMONITOR), ("GetMonitorInfoW", [W.HMONITOR, _vp], W.BOOL),
         ("EnumThreadWindows", [W.DWORD, _vp, W.LPARAM], W.BOOL), ("MessageBoxW", [W.HWND, W.LPCWSTR, W.LPCWSTR, W.UINT], _int),
+        ("DialogBoxIndirectParamW", [W.HINSTANCE, _vp, W.HWND, _vp, W.LPARAM], ctypes.c_ssize_t), ("EndDialog", [W.HWND, ctypes.c_ssize_t], W.BOOL),
         ("GetWindowLongW", [W.HWND, _int], W.LONG), ("SetWindowLongW", [W.HWND, _int, W.LONG], W.LONG),
         ("SetPropW", [W.HWND, W.LPCWSTR, W.HANDLE], W.BOOL), ("RemovePropW", [W.HWND, W.LPCWSTR], W.HANDLE)):
     _f = getattr(_u, _n)
@@ -83,6 +85,23 @@ def passing_size(h: int) -> bool:
         return False
     w = mi.rcWork
     return 2 in (c[0] - w.left, c[1] - w.top, w.right - c[2], w.bottom - c[3])
+
+
+def _soundless(title: str, text: str) -> None:
+    """The same box for a check: Windows plays a sound with every message box, and with a dialog of one's own never."""
+    def wide(s: str) -> bytes:
+        return s.encode("utf-16-le") + b"\0\0"
+
+    def proc(h, msg, _w, _l) -> int:
+        if msg in (0x0010, 0x0111):  # WM_CLOSE, WM_COMMAND
+            _u.EndDialog(h, 0)
+        return int(msg == 0x0110)  # WM_INITDIALOG
+    head = struct.pack("<IIHhhhh", 0x90C80800, 0, 1, 0, 0, 220, 70) + b"\0" * 4 + wide(title)  # a caption and its X, in the middle
+    head += b"\0" * (-len(head) % 4)
+    words = struct.pack("<IIhhhhH", 0x50000000, 0, 8, 8, 204, 54, 1) + b"\xff\xff\x82\0" + wide(text) + b"\0\0"
+    back = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, W.HWND, W.UINT, W.WPARAM, W.LPARAM)(proc)
+    if _u.DialogBoxIndirectParamW(None, ctypes.create_string_buffer(head + words), None, ctypes.cast(back, _vp), 0) == -1:
+        raise ctypes.WinError(ctypes.get_last_error())
 
 
 def _closing_name(app_id: str) -> str:
@@ -125,6 +144,8 @@ class StillClosing:
             self.box.start()
 
     def _show(self) -> None:
+        if os.environ.get("TESTS_SILENT") == "1":
+            return _soundless(self.title, self.text())
         _u.MessageBoxW(None, self.text(), self.title, 0x10040)  # information, in front
 
     def close(self) -> None:
@@ -557,6 +578,7 @@ class Window:
                 self.full.stage = stage
             else:
                 self.log(f"no morph, the plain switch instead: {stage.error}")
+                stage.close()  # its thread and the windows it made so far
         except Exception:
             self.log(traceback.format_exc())
 

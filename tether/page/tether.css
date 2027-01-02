@@ -39,6 +39,9 @@ main:focus,h1:focus{outline:0}
 .url{font-weight:500;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 #shell #nethint{margin-top:8px}
 #phonecard .chead{min-height:31px;margin-bottom:2px}
+#phoneh{flex:none}#alloff{white-space:normal}
+/* the question before the first time: its yes is a whole sentence */
+#agree .btn{white-space:normal}
 .phones{list-style:none}
 .phones li{display:flex;align-items:center;gap:11px;padding:9px 0}
 .phones li~li{border-top:1px solid var(--line)}
@@ -48,8 +51,10 @@ main:focus,h1:focus{outline:0}
 .phones .short{display:none}
 .nobr{white-space:nowrap}
 #shell :is(#away,#newcodes){margin-top:6px}
-/* the first-time help is a row that folds out */
-.card.helpcard{padding:6px 10px}
+.phones li.gone :is(.ic,b,.hint){color:var(--mute)}
+.notice .btn{display:block;margin-top:8px}
+/* the first-time help is a row that folds out, and so are the codes while a phone is connected */
+.card:is(.helpcard,.folds){padding:6px 10px}.folds #codebody{padding:4px 14px 10px}
 .foldbtn{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:40px;padding:6px 14px;border:0;border-radius:12px;background:none;font-size:14px;font-weight:600;text-align:left;cursor:pointer;transition:background-color .2s var(--ease)}
 .foldbtn:hover{background:var(--soft)}
 .foldbtn .ic{transition:transform var(--oa-t-exit) var(--oa-ease)}
@@ -58,20 +63,21 @@ main:focus,h1:focus{outline:0}
 #shell #help ol{padding-left:20px}#shell #help li{margin-bottom:9px}#help li::marker{color:var(--mute)}
 #help b{font-weight:600;color:var(--ink)}
 #shell #help h3{margin:12px 0 6px;font-size:13px;letter-spacing:0;text-transform:none;color:var(--ink)}#shell #help ul{padding-left:20px}
-#shell #help .hint+.hint{margin-top:6px}
+#shell #help .hint+.hint{margin-top:6px}#shell #help #firewall{margin-top:12px}
 .finger{display:block;margin-top:7px;padding:8px 10px;border-radius:8px;background:var(--soft);font:12px/1.6 var(--mono);color:var(--ink)}
 .finger span{display:block;white-space:nowrap}
 footer{flex:none;display:flex;justify-content:center;padding:10px 16px 12px;background:var(--canvas);border-top:1px solid var(--line)}
-.dialog .btns{flex-wrap:wrap}
 .toasts{left:16px}
-@media (min-width:780px){.ov{grid-template:auto 1fr/minmax(0,1fr) minmax(0,1fr)}#codecard{grid-row:1/3}.ov:has(#notes:not([hidden])){grid-template-rows:auto auto 1fr}.ov #notes{grid-area:1/1/2/3}.ov #notes:not([hidden])~*{grid-column:2}.ov:has(#notes:not([hidden])) #codecard{grid-row:2/4}}
+@media (min-width:780px){.ov{grid-template:auto 1fr/minmax(0,1fr) minmax(0,1fr)}#codecard{grid-area:1/1}#helpcard{grid-area:2/1}#phonecard{grid-area:1/2/3/3}
+ .ov:has(#notes:not([hidden])){grid-template-rows:auto auto 1fr}.ov #notes{grid-area:1/1/2/3}.ov:has(#notes:not([hidden])) #codecard{grid-row:2}.ov:has(#notes:not([hidden])) #helpcard{grid-row:3}.ov:has(#notes:not([hidden])) #phonecard{grid-row:2/4}}
 /* as narrow as it opens (400) and down to 340: the kit's padding would push the codes out of sight; right 4 px + the 10 px kept for the scrollbar = left */
 @media (max-width:479px){.shell{padding:12px 4px 16px 14px}#shell{padding-bottom:16px}.titlerow{margin:0 0 12px}.card{padding:16px 18px}.ov{gap:12px}
- .card.helpcard{padding:6px 8px}.foldbtn{padding:6px 10px}#help{padding:4px 10px 10px}
+ .card:is(.helpcard,.folds){padding:6px 8px}.foldbtn{padding:6px 10px}#help,.folds #codebody{padding:4px 10px 10px}
  .badge:not([data-k=ok]){display:none}} /* the heading says the same */
 @media (max-width:379px){h1{font-size:28px}.badge{display:none}.card{padding:16px}.codes{gap:12px}#shell .pin{font-size:28px;letter-spacing:.02em}
  .phones .long{display:none}.phones .short{display:inline}.phones p .hint{display:block}}
 /* large text: down to 227 px. The button stands under its phone */
-@media (max-width:299px){main .setrow{flex-wrap:wrap}main .setrow .ctl{max-width:100%;flex-wrap:wrap}.phones li{flex-wrap:wrap}.phones .grow{flex-basis:calc(100% - 40px)}.phones li .btn{margin-left:31px}}
-@media (max-height:560px){.shell{padding-top:8px}.titlerow{margin:0 0 8px}h1{font-size:20px}.ov{gap:10px}#codecard{padding-block:12px}.codes{margin-top:6px}footer{padding-block:7px}}
+@media (max-width:299px){.phones li{flex-wrap:wrap}.phones .grow{flex-basis:calc(100% - 40px)}.phones li .btn{margin-left:31px}}
+@media (max-height:560px){.shell{padding-top:8px}.titlerow{margin:0 0 8px}h1{font-size:20px}.ov{gap:10px}#codecard:not(.folds){padding-block:12px}.codes{margin-top:6px}footer{padding-block:7px}}
+@media (max-width:299px){#agree{flex:none;width:calc(100% + 24px);margin:calc(8px - 9vh) -12px 0;padding:12px 14px;max-height:calc(100vh - 16px)}#agree .chead{margin-bottom:6px}#agree h3{font-size:14px}#agree .dlgfoot{margin-top:4px;padding-top:8px}}
 @media (forced-colors:active){.qr{forced-color-adjust:none}}

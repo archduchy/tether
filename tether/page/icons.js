@@ -56,4 +56,5 @@ window.SuiteIcons = {
   power: ['M12 2v10m6.4-5.4a9 9 0 1 1-12.77.04'],
   minus: ['M5 12h14'],
   help: ['M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0', 'M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5m0 4h.01'], // circle-question-mark
+  repeat: ['m17 2l4 4l-4 4', 'M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4l4-4', 'M21 13v1a4 4 0 0 1-4 4H3'],
 };

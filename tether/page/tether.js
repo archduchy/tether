@@ -33,17 +33,19 @@
   const FAIL = {
     no_screen: 'It can\u2019t read this PC\u2019s screen. Unlock the PC, check that a display is on, then turn it on again.',
     ports: 'Every port it can use is taken by other programs. Close one of them or restart the PC, then turn it on again.',
-    libraries: 'Some of the parts it needs are missing. Run \u201cStart PhoneRemote.bat\u201d once to set them up, then turn it on again.',
+    libraries: 'Some of the parts it needs are missing. Run its start file once, \u201cStart PhoneRemote.bat\u201d in its folder, then turn it on again.',
     certificate: 'It couldn\u2019t make or read its certificate, so the connection wouldn\u2019t be private. Turn it on again.',
-    cert_place: 'It was opened from inside another app, where it can\u2019t reach this PC\u2019s certificate. Close this window, then double-click its shortcut in the PhoneRemote folder. Once is enough.',
+    cert_place: 'It was opened from inside another app, where it can\u2019t reach this PC\u2019s certificate. Close this window, then double-click its shortcut in its folder. Once is enough.',
     cert_read: 'Windows didn\u2019t let it open this PC\u2019s certificate files. Nothing was replaced. Restart the PC, then turn it on again.',
     other: 'It stopped because of a problem. Turn it on again.',
   };
+  const FOLDER = { text: 'Open the folder', run: async () => { if (failed(await call('open_folder'))) toast('Could not open the folder, try again', 'error'); } };
+  const WALL = 'Open Windows Security, then Firewall & network protection, then Allow an app through firewall, and tick Private beside Python.';
   function notices(s) {
     const out = [], c = s.codes;
     if (s.fail && s.status === 'off') {
       const known = Object.hasOwn(FAIL, s.fail.why) && s.fail.why !== 'other'; // these always say what to do
-      out.push({ k: 'bad', text: known ? FAIL[s.fail.why] : str(s.fail.text).trim() || FAIL.other });
+      out.push({ k: 'bad', text: known ? FAIL[s.fail.why] : str(s.fail.text).trim() || FAIL.other, act: /^(libraries|cert_place)$/.test(s.fail.why) ? FOLDER : null });
     }
     const ports = s.others.map((o) => portOf(o && o.port)).filter(Boolean);
     if (ports.length) out.push({ k: 'info', text: (s.name || 'Another copy') + ' is already running in another window (' + (ports.length > 1 ? 'ports ' : 'port ') + list(ports.map(String)) + '). I left it alone.' });
@@ -55,14 +57,17 @@
         : s.net.why === 'not_home' ? 'Your phone may not reach this address' + (n ? ', because it belongs to the network \u201c' + n + '\u201d' : '') + '. Connect this PC to the Wi-Fi your phone uses.'
         : 'This PC has no network connection, so your phone can\u2019t reach it. Connect the PC to the Wi-Fi your phone uses.' });
     }
-    if (c && c.newCa && !/^http:/i.test(c.url)) out.push({ k: 'warn', text: 'This PC has a new certificate, because the old one was damaged. Your phone warns until you set it up again: see \u201cSet up an iPhone\u201d below.' });
-    if (c && portOf(c.movedFrom)) out.push({ k: 'info', text: 'Port ' + c.movedFrom + ' is used by another program, so this runs on port ' + c.port + '. If the page doesn\u2019t load on your phone, allow port ' + c.port + ' in Windows Firewall. The README shows how.' });
+    if (c && c.newCa && !/^http:/i.test(c.url)) out.push({ k: 'warn', text: 'This PC has a new certificate, because the old one was damaged. Your phone warns until you set it up again: see \u201cStop the warning for good\u201d below.' });
+    if (c && portOf(c.movedFrom)) out.push({ k: 'info', text: 'Port ' + c.movedFrom + ' is used by another program, so this runs on port ' + c.port + '. If the page doesn\u2019t load on your phone, allow port ' + c.port + ' in Windows Firewall. ' + WALL });
+    if (s.guard && s.guard.unread) out.push({ k: 'warn', text: 'Windows didn\u2019t say which networks this PC is on, so for now only phones with a usual home address (such as 192.168\u2026) get in. It keeps looking.' });
+    const stranger = s.guard ? str(s.guard.outside, 60) : '';
+    if (stranger) out.push({ k: 'warn', text: 'A device outside your home network (' + stranger + ') tried to open this and was turned away. If that wasn\u2019t you, check that your router doesn\u2019t pass port ' + ((c && c.port) || 'numbers') + ' on to this PC.' });
     if (c && /^http:/i.test(c.url)) out.push({ k: 'warn', text: 'This connection is not encrypted. Anyone on the same Wi-Fi could read what you send.' });
     return out;
   }
 
   // ---- the state
-  const OFF = { status: 'off', codes: null, net: null, phones: [], away: 0, fail: null, others: [], version: '', name: '' };
+  const OFF = { status: 'off', codes: null, net: null, phones: [], away: 0, absent: [], ask: false, guard: null, fail: null, others: [], version: '', name: '' };
   let S = OFF, shows = 0, pending = '', first = true, said = '';
   function clean(raw) { // what Python says, with anything missing or odd made harmless
     const o = raw && typeof raw === 'object' ? raw : {};
@@ -70,8 +75,9 @@
     const c = status === 'on' && o.codes && typeof o.codes === 'object' ? o.codes : null;
     const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
     return {
-      status, net: obj(o.net), fail: obj(o.fail), version: str(o.version, 20), name: str(o.name, 40),
+      status, ask: status === 'off' && o.ask === true, guard: obj(o.guard), net: obj(o.net), fail: obj(o.fail), version: str(o.version, 20), name: str(o.name, 40),
       phones: status === 'on' && Array.isArray(o.phones) ? o.phones.filter((p) => obj(p) && typeof p.id === 'string') : [],
+      absent: status === 'on' && Array.isArray(o.absent) ? o.absent.filter((p) => obj(p) && typeof p.id === 'string') : [],
       away: status === 'on' && Number.isInteger(o.away) && o.away > 0 ? o.away : 0,
       others: Array.isArray(o.others) ? o.others : [],
       codes: c && { pin: str(String(c.pin ?? ''), 64), digits: c.digits, url: str(c.url, 200), qr: c.qr, finger: str(c.finger, 200), port: portOf(c.port), movedFrom: c.movedFrom, viewOnly: c.viewOnly === true, newCa: c.newCa === true },
@@ -82,6 +88,7 @@
   function goodQR(rows) {
     return Array.isArray(rows) && rows.length >= 21 && rows.length <= 177 && rows.every((r) => typeof r === 'string' && r.length === rows.length && /^[01]+$/.test(r));
   }
+  let codesOpen = false; // the codes unfolded while a phone is connected
   let lastRoom = 326; // as at first; Settings lies over the page: then the code is drawn for the room it had
   function drawQR() {
     const c = $('qr'), rows = S.codes && S.codes.qr, ok = goodQR(rows), room = $('codes').clientWidth || lastRoom;
@@ -110,9 +117,24 @@
     $('phones').textContent = ''; rows.clear();
   }
 
+  function drawFold() { // with a phone connected the codes are one line, until they are asked for
+    const folds = S.phones.length > 0, body = $('codebody'), had = body.contains(document.activeElement);
+    if (!folds) codesOpen = false;
+    $('codecard').classList.toggle('folds', folds); hide($('another'), !folds); hide(body, folds && !codesOpen);
+    $('another').setAttribute('aria-expanded', String(codesOpen));
+    if (had && body.hidden) $('another').focus({ preventScroll: true });
+  }
+  function openCodes(open) {
+    if (codesOpen === open || !S.phones.length) return;
+    codesOpen = open; $('another').setAttribute('aria-expanded', String(open));
+    if (open) { $('codebody').hidden = false; drawQR(); $('codebody').hidden = true; }
+    Suite.show($('codebody'), open); if (open) { snapQR(); setTimeout(snapQR, 480); }
+  }
+  $('another').onclick = () => openCodes(!codesOpen);
   const noNet = () => !!S.net && !S.net.ok && S.net.why === 'none'; // the codes would lead nowhere
   function drawCodes() {
     const c = S.codes, tls = !!c && !/^http:/i.test(c.url), none = noNet();
+    drawFold();
     hide($('codes'), !c || none); hide($('url').closest('.addr'), !c || none);
     drawQR();
     hide($('viewonly'), !c || !c.viewOnly);
@@ -135,9 +157,9 @@
       const two = hex.match(/../g) || [];
       for (let i = 0; i < two.length; i += 8) f.append(el('span', '', two.slice(i, i + 8).join(' ') + (i + 8 < two.length ? ' ' : '')));
     }
-    for (const n of document.querySelectorAll('#help .tls')) hide(n, !tls);
+    hide($('help').querySelector('.tls'), !tls);
     hide(f, !hex);
-    put($('firewall'), 'The page doesn\u2019t load? Check that both are on the same Wi-Fi, and that Windows Firewall lets port ' + (c.port || 'of this address') + ' in on private networks. The README shows how.');
+    put($('firewall'), 'The page doesn\u2019t load? Check that both are on the same Wi-Fi, and that Windows Firewall lets port ' + (c.port || 'of this address') + ' in. ' + WALL);
   }
 
   const PIC = { iPhone: 'phone', Android: 'phone', iPad: 'tablet' };
@@ -158,17 +180,21 @@
   }
   const moved = (box, moving, change) => (moving ? Suite.list(box, change) : change()); // what stays slides, what is new opens
   function drawPhones(moving, tell) {
-    const ul = $('phones'), now = new Set(S.phones.map((p) => p.id)), news = [];
+    const all = [...S.phones.map((p) => [p, true]), ...S.absent.map((p) => [p, false])]; // those that are away stand below, in grey
+    const ul = $('phones'), now = new Set(all.map(([p]) => p.id)), news = [];
     let focusLost = false;
     moved(ul, moving, () => {
-      for (const p of S.phones) {
-        let k = rows.get(p.id); const fresh = !k;
-        if (fresh) { k = phoneRow(p); rows.set(p.id, k); ul.append(k.li); }
-        const t = since(p.since), ip = str(p.ip, 60);
-        put(k.name, k.word); put(k.at, ip); put(k.doing, (p.watching ? 'Watching' : 'Connected') + (t ? ' since ' : '')); put(k.when, t);
-        put(k.short, t || (p.watching ? 'Watching' : 'Connected')); // in a narrow window
+      let at = null;
+      for (const [p, here] of all) {
+        let k = rows.get(p.id); const fresh = !k || k.here !== here;
+        if (!k) { k = phoneRow(p); rows.set(p.id, k); }
+        const place = at ? at.nextSibling : ul.firstChild; if (place !== k.li) ul.insertBefore(k.li, place);
+        at = k.li; k.here = here; k.li.classList.toggle('gone', !here);
+        const t = since(p.since), ip = str(p.ip, 60), is = !here ? 'Away' : p.watching ? 'Watching' : 'Connected';
+        put(k.name, k.word); put(k.at, ip); put(k.doing, is + (t ? ' since ' : '')); put(k.when, t);
+        put(k.short, here ? t || is : is); // in a narrow window
         k.b.setAttribute('aria-label', 'Disconnect ' + k.word + (ip ? ' at ' + ip : ''));
-        if (fresh && tell) news.push(k.word + ' connected.');
+        if (fresh && tell) news.push(k.word + (here ? ' connected.' : ' is away.'));
       }
       for (const [id, k] of rows) if (!now.has(id)) {
         if (k.li.contains(document.activeElement)) focusLost = true;
@@ -182,8 +208,8 @@
     put($('phoneh'), n > 1 ? n + ' connected' : 'Connected');
     put($('nophone'), m ? 'No phone is connected right now.' : 'No phone is connected yet.');
     put($('away'), m ? (m > 1 ? m : 'One') + (n ? ' more' : '') + (m > 1 ? ' phones are' : ' phone is') + ' still signed in and can come back without the PIN.' : '');
-    put($('alloff'), m ? 'Sign out all phones' : 'Disconnect all');
-    hide($('nophone'), n); hide($('away'), !m); hide($('newcodes'), !n); hide($('alloff'), n < 2 && !m);
+    put($('alloff'), m ? 'Disconnect all, also those away' : 'Disconnect all');
+    hide($('nophone'), n); hide($('away'), !m); hide($('newcodes'), !n && !m); hide($('alloff'), n + m < 2);
     return news;
   }
 
@@ -197,7 +223,7 @@
       for (const [t, d] of notes) if (!want.some((w) => w.text === t)) { d.remove(); notes.delete(t); }
       for (const w of want) {
         let d = notes.get(w.text);
-        if (!d) { d = el('div', 'notice copyable', w.text); notes.set(w.text, d); }
+        if (!d) { d = el('div', 'notice copyable', w.text); if (w.act) d.append(Suite.btn(w.act.text, 'small', w.act.run)); notes.set(w.text, d); }
         d.dataset.k = w.k; at.append(d);
       }
       hide(at, !want.length);
@@ -236,7 +262,7 @@
     if (turned && inside && !setup) $('head').focus({ preventScroll: true });
     if (question && !closing) { if (st === 'off') endQuestion(); else if (on) put(question.text, S.phones.length ? connected(S.phones.map((p) => p.name)) : 'No phone is connected any more.'); }
     if (news.length) put($('say'), news.join(' '));
-    first = false;
+    first = false; drawAsk();
   }
   function show(raw) {
     shows++;
@@ -256,7 +282,8 @@
     pending = want; draw();
     const r = await call(want === 'on' ? 'turn_on' : 'turn_off');
     if (pending !== want) return;
-    if (failed(r)) { pending = ''; draw(); toast(want === 'on' ? 'Could not turn on, try again' : 'Could not turn off, try again', 'error'); return; }
+    if (failed(r)) await sync(); // perhaps a question comes first
+    if (failed(r)) { pending = ''; draw(); if (S.ask) return; toast(want === 'on' ? 'Could not turn on, try again' : 'Could not turn off, try again', 'error'); return; }
     setTimeout(() => { if (pending === want) { pending = ''; sync(); draw(); } }, 1500); // Python has said nothing: show what is true
   }
   $('on').onclick = () => power('on');
@@ -265,7 +292,7 @@
     const b = $('alloff'); if (b.hasAttribute('aria-disabled')) return;
     b.setAttribute('aria-disabled', 'true');
     if (failed(await call('disconnect_all'))) toast('Could not disconnect the phones, try again', 'error');
-    else toast('All phones signed out, PIN and QR code are new');
+    else toast('All phones disconnected, PIN and QR code are new');
     setTimeout(() => b.removeAttribute('aria-disabled'), 1500);
   };
   function copier(b, what, word) {
@@ -287,6 +314,22 @@
   let told = []; // the messages on the screen
   function toast(text, kind = 'ok') { const t = Suite.toast(text, { kind }); if (t) told = [...told.filter((x) => x.el.isConnected), t]; }
 
+  // ---- the question before it is turned on for the first time (tether/consent.py has the words and keeps the answer)
+  const ASK = window.TETHER_ASK; let asking = null;
+  function drawAsk() {
+    if (!S.ask) { const box = asking; asking = null; if (box) box.close(); return; }
+    if (asking || !ASK) return;
+    const text = el('p', 'ask', ASK.text), no = Suite.btn(ASK.no, '', () => box.close()), yes = Suite.btn(ASK.yes, '', async () => {
+      if (yes.hasAttribute('aria-disabled')) return;
+      yes.setAttribute('aria-disabled', 'true');
+      if (failed(await call('agree'))) { yes.removeAttribute('aria-disabled'); toast('Could not keep your answer, try again', 'error'); }
+    });
+    text.id = 'agreep'; yes.id = 'agreeyes'; no.id = 'agreeno'; no.autofocus = true;
+    const box = asking = Suite.dialog({ title: 'Who uses this PC?', quick: true, body: text, foot: [no, yes] });
+    box.el.id = 'agree'; box.el.setAttribute('aria-describedby', 'agreep');
+    box.done.then(() => { if (asking !== box) return; asking = null; S.ask = false; call('decline'); }); // closed without a yes
+  }
+
   const waits = new Set(); let closing = false, question = null; // question: {box, text, yes}
   const held = (q) => q.yes.hasAttribute('aria-disabled'); // "yes" is under way: nothing calls the question off
   const hold = (q, on) => { for (const b of q.box.el.querySelectorAll('button')) if (on) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled'); };
@@ -296,9 +339,9 @@
     const a = Array.isArray(names) ? names : names ? [names] : S.phones.map((p) => p.name);
     if (!question) {
       for (const t of told) t.shut(); told = [];
-      const text = el('p', 'ask'), row = el('div', 'btns'), yes = Suite.btn('', 'danger', askYes), no = Suite.btn('Keep it on', '', () => { if (!held(q)) endQuestion(); }), q = { text, yes };
-      text.id = 'askp'; yes.id = 'askyes'; no.id = 'askno'; row.append(no, yes);
-      q.box = Suite.dialog({ title: 'Turn off and close?', quick: true, mayClose: () => !held(q), body: [text, row] });
+      const text = el('p', 'ask'), yes = Suite.btn('', 'danger', askYes), no = Suite.btn('Keep it on', '', () => { if (!held(q)) endQuestion(); }), q = { text, yes };
+      text.id = 'askp'; yes.id = 'askyes'; no.id = 'askno';
+      q.box = Suite.dialog({ title: 'Turn off and close?', quick: true, mayClose: () => !held(q), body: text, foot: [no, yes] });
       q.box.el.id = 'ask'; q.box.el.setAttribute('aria-describedby', 'askp');
       q.box.done.then(() => { if (question === q) question = null; });
       question = q;
@@ -332,7 +375,7 @@
   });
   function codes() { // the icon beside the clock: Show the QR code
     if (setup) Suite.settings(false);
-    $('scroller').scrollTop = 0;
+    openCodes(true); $('scroller').scrollTop = 0;
   }
   addEventListener('focus', sync);
   addEventListener('resize', () => { if (S.codes) { drawQR(); snapQR(); } });

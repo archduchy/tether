@@ -698,3 +698,16 @@ test('the Fit button: only while zoomed in, one tap brings the whole screen back
   assert.deepEqual(all(app).slice(n).filter(m => /click|down|move|scroll/.test(m.t)), []);
   await zoomIn(app, 2); await app.press('#moreBtn'); await app.press('#fitBtn'); await app.run(600); assert.equal(app.$('#fitView').hidden, true, 'the one in Settings too');
 });
+
+// ------------------------------------------------------------ Touch: one switch for what a finger on the picture does
+test('Touch is a switch with one name; each press says what it does now, and Settings shows the same', async () => {
+  const app = await launch(), b = app.$('#modeBtn'), name = () => b.querySelector('span').textContent;
+  const lit = () => [b.classList.contains('on'), b.getAttribute('aria-pressed')], row = () => app.document.querySelectorAll('#touchSeg button').filter(x => x.classList.contains('on')).map(x => x.textContent);
+  assert.equal(name(), 'Touch'); assert.deepEqual(lit(), [true, 'true'], 'as before, a new phone clicks where it touches'); assert.deepEqual(row(), ['Clicks there']);
+  await app.press('#modeBtn'); await app.run(20);
+  assert.equal(name(), 'Touch'); assert.deepEqual(lit(), [false, 'false']); assert.equal(app.status, 'The picture is a trackpad now'); assert.deepEqual(row(), ['Moves the pointer']); assert.equal(app.storage.get('mode'), 'pad');
+  await app.press('#modeBtn'); await app.run(20); assert.equal(app.status, 'Touch the picture to click there'); assert.equal(app.storage.get('mode'), 'direct');
+  await app.press('#moreBtn'); await app.press('#touchSeg [data-touch="pad"]'); await app.run(20);
+  assert.equal(app.get('mode'), 'pad'); assert.deepEqual(lit(), [false, 'false']); assert.equal(app.storage.get('mode'), 'pad');
+  assert.equal((await launch({ storage: { mode: 'pad' } })).get('mode'), 'pad', 'what was chosen before the update stays');
+});

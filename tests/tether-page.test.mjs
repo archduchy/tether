@@ -23,6 +23,9 @@ function py(code, input) { // text or bytes in, text out; nothing on the command
   assert.equal(r.status, 0, String(r.stderr)); return String(r.stdout).trim();
 }
 
+// what only Python knows: the question of tether/consent.py, and the phone page's steps
+const FROM_PY = JSON.parse(py(`import sys,json\nsys.path.insert(0,${JSON.stringify(path.join(HERE, '..'))})\nsys.dont_write_bytecode=True\nfrom tether import window as w, consent as c\nprint(json.dumps({"steps":w.phone_steps(),"ask":{"text":c.TEXT,"yes":c.YES,"no":c.NO}}))`));
+
 // ---- made-up data
 const LINK = 'https://192.168.1.24:8765/#k=TESTkeyTESTkeyTESTkeyTESTkeyTESTkeyTESTkey1';
 const FINGER = Array.from({ length: 32 }, (_, i) => (i * 7 + 3).toString(16).padStart(2, '0')).join(':');
@@ -32,6 +35,7 @@ const OFF = { status: 'off', codes: null, net: null, phones: [], away: 0, fail: 
 const CODES = { pin: '48210735', digits: 8, url: 'https://192.168.1.24:8765', qr: QR, finger: FINGER, port: 8765, movedFrom: null, ip: '192.168.1.24', viewOnly: false };
 const ON = { ...OFF, status: 'on', codes: CODES, net: { ok: true, why: '', name: 'Example Wi-Fi' } };
 const IPHONE = { id: 'a1', name: 'iPhone', ip: '192.168.1.31', since: noon.getTime() / 1000, watching: true };
+const GONE = { id: 'd4', name: 'iPhone', ip: '192.168.1.40', since: noon.getTime() / 1000 };
 const IPAD = { id: 'b2', name: 'iPad', ip: '192.168.1.32', since: noon.getTime() / 1000 - 86400, watching: false };
 const at = (days) => { const d = new Date(noon.getTime() - days * 864e5), two = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} 12:05 AM`; };
 
@@ -48,7 +52,7 @@ test('Node: the name is written nowhere in the page', () => {
 });
 test('Node: each place Python fills is there once', () => {
   const html = read('index.html');
-  for (const k of ['/*SUITE_CSS*/', '/*CSS*/', '/*SUITE_ICONS*/', '/*SUITE_JS*/', '/*DATA*/null', '/*EXTRA*/', '/*JS*/', 'THEME']) assert.equal(html.split(k).length, 2, k);
+  for (const k of ['/*SUITE_CSS*/', '/*CSS*/', '/*SUITE_ICONS*/', '/*SUITE_JS*/', '/*DATA*/null', '/*ASK*/null', '<!--STEPS-->', '/*EXTRA*/', '/*JS*/', 'THEME']) assert.equal(html.split(k).length, 2, k);
 });
 test('Node: every icon is Lucide, as it is drawn there; the page draws none itself', () => {
   const names = new Set([...read('icons.js').matchAll(/^  (\w+): \[/gm)].map((m) => m[1]));
@@ -61,7 +65,7 @@ test('Node: the colours are the kit\u2019s own', () => {
 
 // ---- Chrome
 const API = `window.calls=[];window.answer={};window.pywebview={api:{}};
-for(const n of ['state','turn_on','turn_off','disconnect','disconnect_all','copy','win_theme','win_motion','win_frame','win_fullscreen','win_min','win_zoom','win_close','win_drag','win_state','quit','win_edit','win_size','win_stay','win_startup','win_parts'])
+for(const n of ['state','turn_on','turn_off','disconnect','disconnect_all','copy','agree','decline','open_folder','win_theme','win_motion','win_frame','win_fullscreen','win_min','win_zoom','win_close','win_drag','win_state','quit','win_edit','win_size','win_stay','win_startup','win_parts'])
  window.pywebview.api[n]=(...a)=>{window.calls.push([n,...a]);const r=window.answer[n];return typeof r==='function'?r(...a):Promise.resolve(r===undefined?(n==='state'?null:n==='win_state'?{max:false,fullscreen:false,hidden:false}:{ok:true}):r)};
 window.errs=[];addEventListener('error',(e)=>errs.push(String(e.message)));addEventListener('unhandledrejection',(e)=>errs.push(String(e.reason)));
 addEventListener('securitypolicyviolation',(e)=>errs.push('CSP '+e.violatedDirective));`;
@@ -87,8 +91,8 @@ async function open(state = null, { w = 400, h = 760, dpr = 1, theme = 'dark', c
   await start();
   await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: dpr, mobile: false });
   await media({ 'prefers-reduced-motion': calm ? 'reduce' : 'no-preference' });
-  const parts = { '/*SUITE_CSS*/': read('suite.css'), '/*SUITE_ICONS*/': read('icons.js'), '/*SUITE_JS*/': read('suite.js'), '/*CSS*/': read('tether.css'), '/*DATA*/null': JSON.stringify(state).replace(/</g, '\\u003c'), '/*EXTRA*/': API, '/*JS*/': read('tether.js'), THEME: theme };
-  const html = read('index.html').replace(/\/\*(?:SUITE_CSS|SUITE_ICONS|SUITE_JS|DEVICES|CSS|EXTRA|JS)\*\/|\/\*DATA\*\/null|THEME/g, (m) => parts[m]); // as window.py build_page()
+  const parts = { '/*SUITE_CSS*/': read('suite.css'), '/*SUITE_ICONS*/': read('icons.js'), '/*SUITE_JS*/': read('suite.js'), '/*CSS*/': read('tether.css'), '/*DATA*/null': JSON.stringify(state).replace(/</g, '\\u003c'), '/*EXTRA*/': API, '<!--STEPS-->': FROM_PY.steps, '/*ASK*/null': JSON.stringify(FROM_PY.ask), '/*JS*/': read('tether.js'), THEME: theme };
+  const html = read('index.html').replace(/\/\*(?:SUITE_CSS|SUITE_ICONS|SUITE_JS|DEVICES|CSS|EXTRA|JS)\*\/|\/\*(?:DATA|ASK)\*\/null|<!--STEPS-->|THEME/g, (m) => parts[m]); // as window.py build_page()
   const f = path.join(dir, 'page.html'); fs.writeFileSync(f, html);
   await send('Page.navigate', { url: pathToFileURL(f).href });
   for (let i = 0; i < 100; i++) { await sleep(40); if (await ev('document.readyState==="complete"&&!!window.tether&&!!window.calls').catch(() => false)) break; }
@@ -181,9 +185,9 @@ test('the QR code on the screen decodes, in every size and both looks', async ()
   }
 });
 test('nothing is cut or runs off sideways from 340 x 420 up', async () => {
-  const many = { ...ON, others: [{ port: 8765 }], codes: { ...CODES, port: 8766, movedFrom: 8765, viewOnly: true }, net: { ok: false, why: 'not_home', name: 'Ethernet 3' }, phones: [IPHONE, IPAD, { ...IPHONE, id: 'c', name: 'W'.repeat(60) }] };
+  const many = { ...ON, others: [{ port: 8765 }], codes: { ...CODES, port: 8766, movedFrom: 8765, viewOnly: true }, net: { ok: false, why: 'not_home', name: 'Ethernet 3' }, phones: [IPHONE, IPAD, { ...IPHONE, id: 'c', name: 'W'.repeat(60) }], away: 1, absent: [GONE], guard: { unread: true, outside: '203.0.113.200' } };
   for (const [w, h] of [[340, 420], [400, 760], [700, 500], [1400, 900]]) for (const st of [many, OFF, { ...OFF, fail: { why: 'libraries', text: 'aiohttp, av, dxcam' } }]) {
-    await open(st, { w, h }); if (st.codes) await click('#helpbtn'); await sleep(30);
+    await open(st, { w, h }); if (st.codes) { await click('#helpbtn'); await click('#another'); } await sleep(30);
     const bad = await ev(`[...document.querySelectorAll('main *,footer *')].filter(n=>{if(!n.getClientRects().length||n.closest('.sr')||n.closest('svg'))return false;const r=n.getBoundingClientRect();return r.left<-.5||r.right>innerWidth+.5||(getComputedStyle(n).display!=='inline'&&n.scrollWidth>n.clientWidth+1&&n.clientWidth>0)}).map(n=>n.tagName+'.'+n.id+n.className)`);
     assert.deepEqual(bad, [], `${w}x${h}`); assert.ok(await ev('document.querySelector("main").scrollWidth<=document.querySelector("main").clientWidth'));
     if (st.codes) assert.ok(await ev('(()=>{const r=document.querySelector("#off").getBoundingClientRect();return r.bottom<=innerHeight&&r.height>=31})()'), 'Turn off always in sight');
@@ -208,8 +212,9 @@ test('phones: rows, times, disconnect one and all, a new PIN', async () => {
   await ev('document.querySelector("#phones button").focus()'); await key(' '); await sleep(50);
   assert.deepEqual(await calls(), [['disconnect', 'a1']]);
   await show({ ...ON, phones: [IPAD], codes: { ...CODES, pin: '11112222' } });
-  assert.equal(await text('.toast'), 'iPhone disconnected, PIN and QR code are new'); assert.match(await text('#pin'), /1111 2222/);
+  assert.equal(await text('.toast'), 'iPhone disconnected, PIN and QR code are new');
   assert.equal(await ev('document.activeElement.getAttribute("aria-label")'), 'Disconnect iPad at 192.168.1.32');
+  await click('#another'); await sleep(40); assert.match(await text('#pin'), /1111 2222/);
   await show({ ...ON, phones: [IPHONE, IPAD] }); await click('#alloff'); assert.deepEqual(await calls(), [['disconnect_all']]);
   await clean();
 });
@@ -219,9 +224,11 @@ test('what matters is in sight without scrolling', async () => {
   for (const [w, h, st, want] of [
     [340, 420, warned, ['#qr', '#pin', '#copypin']],
     [340, 420, ON, ['#qr', '#pin', '#copypin']],
-    [400, 620, { ...warned, phones: [IPHONE] }, ['#qr', '#pin', '#url', '.notice']],
-    [400, 760, { ...ON, phones: [IPHONE, IPAD] }, ['#url', '#phones li:nth-child(2)', '#newcodes']],
-    [400, 760, { ...warned, phones: [IPHONE] }, ['#url', '.notice:nth-child(2)', '#phones li']],
+    [400, 620, warned, ['#qr', '#pin', '#url', '.notice']],
+    [340, 420, { ...ON, phones: [IPHONE] }, ['#another', '#phoneh', '#phones li', '#phones button']],
+    [400, 620, { ...warned, phones: [IPHONE] }, ['#another', '.notice:nth-child(2)', '#phones li']],
+    [400, 760, { ...ON, phones: [IPHONE, IPAD, { ...IPHONE, id: 'c3' }] }, ['#another', '#helpbtn', '#phones li:nth-child(3)', '#newcodes']],
+    [400, 760, warned, ['#url', '.notice:nth-child(2)', '#helpbtn']],
   ]) {
     await open(st, { w, h });
     assert.deepEqual(await ev('[...document.querySelectorAll("#phones .nobr")].filter(n=>n.getClientRects().length>1).map(n=>n.textContent)'), [], 'a date breaks');
@@ -239,17 +246,56 @@ test('no network: a line instead of a code that leads nowhere, and the code once
   await show(ON); assert.deepEqual(decode(await shot()), Array(10).fill(LINK)); assert.equal(await text('#url'), CODES.url);
   await show(none); assert.ok(await ev('!document.querySelector("#codes").getClientRects().length')); await show(ON); assert.deepEqual(decode(await shot()), Array(10).fill(LINK)); await clean();
 });
-test('a phone that is signed in but away can be signed out', async () => {
-  await open({ ...ON, away: 1 });
+test('a phone that is signed in but away stands there in grey, with a Disconnect of its own', async () => {
+  await open({ ...ON, away: 1, absent: [GONE] });
   assert.equal(await text('#nophone'), 'No phone is connected right now.'); assert.match(await text('#away'), /^One phone is still signed in and can come back without the PIN\.$/);
-  assert.equal(await text('#alloff'), 'Sign out all phones'); await click('#alloff'); assert.deepEqual(await calls(), [['disconnect_all']]);
-  await show({ ...ON, away: 2, phones: [IPHONE] }); assert.match(await text('#away'), /^2 more phones are still/);
-  await show(ON); assert.ok(await ev('document.querySelector("#away").hidden&&document.querySelector("#alloff").hidden')); assert.match(await text('#nophone'), /yet/);
+  assert.ok((await ev('document.querySelector("#phones li.gone").innerText.replace(/\\s+/g," ")')).startsWith('iPhone 192.168.1.40 Away since ' + at(0)));
+  assert.ok(await ev('document.querySelector("#alloff").hidden'), 'one phone has its own button'); assert.ok(await ev('!document.querySelector("#newcodes").hidden'));
+  await click('#phones li.gone button'); assert.deepEqual(await calls(), [['disconnect', 'd4']]);
+  await show({ ...ON, away: 1, absent: [GONE], phones: [IPHONE] });
+  assert.deepEqual(await ev('[...document.querySelectorAll("#phones li")].map(n=>n.classList.contains("gone"))'), [false, true], 'those that are here come first');
+  assert.equal(await text('#alloff'), 'Disconnect all, also those away'); await click('#alloff'); assert.deepEqual(await calls(), [['disconnect_all']]);
+  await show({ ...ON, phones: [IPHONE, { ...GONE, watching: true }] }); assert.equal(await ev('document.querySelectorAll("#phones li.gone").length'), 0); assert.match(await text('#say'), /^iPhone connected\.$/, 'it is back'); assert.equal(await text('#alloff'), 'Disconnect all');
+  await show({ ...ON, away: 2, absent: [GONE, { ...GONE, id: 'e5', ip: '192.168.1.41' }], phones: [IPHONE] }); assert.match(await text('#away'), /^2 more phones are still/);
+  await show(ON); assert.ok(await ev('document.querySelector("#away").hidden&&document.querySelector("#alloff").hidden&&document.querySelector("#newcodes").hidden')); assert.match(await text('#nophone'), /yet/);
   await show({ ...ON, phones: [IPHONE] }); assert.ok(await ev('document.querySelector("#alloff").hidden'), 'one phone has its own button'); await clean();
+});
+test('with a phone connected the codes are one line that opens them again', async () => {
+  const there = (q) => ev((x) => document.querySelector(x).getClientRects().length > 0, q);
+  await open(ON); assert.deepEqual([await there('#qr'), await there('#another')], [true, false]);
+  await ev('document.querySelector("#copypin").focus()'); await show({ ...ON, phones: [IPHONE] });
+  assert.deepEqual([await there('#qr'), await there('#pin'), await there('#another')], [false, false, true]); assert.equal(await text('#another'), 'Connect another phone');
+  assert.equal(await ev('document.activeElement.id'), 'another', 'the keyboard stays where it was'); assert.ok(await there('#off'));
+  await click('#another'); assert.equal(await ev('document.querySelector("#another").getAttribute("aria-expanded")'), 'true'); assert.deepEqual(decode(await shot()), Array(10).fill(LINK));
+  await show({ ...ON, phones: [{ ...IPHONE, watching: false }, IPAD] }); assert.ok(await there('#qr'), 'news about phones leaves it open');
+  await click('#another'); await sleep(60); assert.equal(await there('#qr'), false);
+  await show(ON); assert.deepEqual([await there('#qr'), await there('#another')], [true, false]); assert.deepEqual(decode(await shot()), Array(10).fill(LINK));
+  await show({ ...ON, phones: [IPHONE] }); assert.equal(await there('#qr'), false, 'and folded again for the next phone'); await clean();
+});
+test('who may come in: a PC that can\u2019t read its networks says so, and so does a stranger at the door', async () => {
+  await open({ ...ON, guard: { unread: false, outside: null } }); assert.equal(await text('#notes'), '');
+  await show({ ...ON, guard: { unread: true, outside: null } }); assert.match(await text('#notes'), /didn.t say which networks this PC is on.*192\.168.*It keeps looking/);
+  await show({ ...ON, guard: { unread: false, outside: '203.0.113.9' } }); assert.match(await text('#notes'), /outside your home network \(203\.0\.113\.9\).*turned away.*router.*port 8765/);
+  await show(OFF); assert.equal(await text('#notes'), ''); await clean();
+});
+test('before the first time: the question with its words, and only a yes turns it on', async () => {
+  const asks = () => ev('!!document.querySelector(".veil:not(.leaving) #agree")');
+  for (const [w, h] of [[340, 420], [400, 760], [227, 280]]) {
+    await open(OFF, { w, h }); await ev('void(window.answer.turn_on={ok:false},window.answer.state={...' + JSON.stringify(OFF) + ',ask:true})');
+    await click('#on'); await sleep(60); assert.ok(await asks()); assert.deepEqual(await calls(), [['turn_on']]); assert.equal(await ev('document.querySelectorAll(".toast").length'), 0, 'no error');
+    assert.equal(await text('#agreep'), 'Use Tether only on a PC that nobody but you uses, or when everybody who uses it knows that Tether is on and has said yes. Owning the PC is not enough. Watching somebody without their knowledge is a crime in many countries.');
+    assert.equal(await text('#agreeyes'), 'Nobody else uses this PC, or everybody who does has agreed'); assert.equal(await ev('document.activeElement.id'), 'agreeno', 'an Enter too much is no yes'); await sleep(450); await shot(`agree-${w}`);
+    assert.ok(await ev('[...document.querySelectorAll("#agree,#agree *")].every(n=>{const r=n.getBoundingClientRect();return r.left>=-.5&&r.right<=innerWidth+.5})&&document.querySelector("#agree").getBoundingClientRect().bottom<=innerHeight'), `${w}x${h}`);
+    assert.ok(await ev('document.querySelector("#agree .body").clientHeight>=58'), `${w}x${h}: at least two lines of the text`);
+    await key('Escape'); await sleep(40); assert.equal(await asks(), false); assert.deepEqual(await calls(), [['decline']]);
+    await show(OFF); await show({ ...OFF, ask: true }); await click('#agreeno'); await sleep(40); assert.deepEqual(await calls(), [['decline']]); await show(OFF);
+    await show({ ...OFF, ask: true }); await ev('void(window.answer.agree={ok:false})'); await click('#agreeyes'); await sleep(40); assert.deepEqual(await calls(), [['agree']]); assert.ok(await asks()); assert.match(await text('.toast'), /Could not keep your answer/);
+    await ev('void(window.answer.agree={ok:true})'); await click('#agreeyes'); await sleep(40); assert.deepEqual(await calls(), [['agree']]); await show({ ...OFF, status: 'starting' }); await sleep(40); assert.equal(await asks(), false); assert.deepEqual(await calls(), [], 'a yes is not followed by a no'); await clean();
+  }
 });
 test('a message covers no button and makes way for the question', async () => {
   for (const [w, h] of [[340, 420], [400, 760]]) {
-    await open({ ...ON, phones: [IPHONE, IPAD] }, { w, h }); await click('#alloff'); await sleep(50);
+    await open({ ...ON, phones: [IPHONE, IPAD] }, { w, h }); await click('#another'); await sleep(50); await click('#alloff'); await sleep(50);
     assert.deepEqual(await ev('(()=>{const t=document.querySelector(".toast").getBoundingClientRect();return ["#copypin","#copyurl","#off","#qr"].filter(q=>{const r=document.querySelector(q).getBoundingClientRect();return t.height<1||(r.top<t.bottom&&r.bottom>t.top&&r.left<t.right&&r.right>t.left)})})()'), [], `${w}x${h}`);
     await ev('window.tether.askClose(["iPhone"])'); await sleep(50); assert.ok(await ev('!document.querySelector(".toast")&&!!document.querySelector("#ask")'));
   }
@@ -280,7 +326,7 @@ test('Settings: theme and motion, fits at 340 x 420, and the page behind it is u
     const next = { ...ON, codes: { ...CODES, pin: '55556666', qr: QR.map((r) => [...r].reverse().join('')) }, phones: [IPHONE, IPAD] };
     await show(next); assert.ok(await ev('!document.querySelector("#onview").getClientRects().length&&!document.querySelector("#foot").offsetHeight'), 'a new state leaves Settings open');
     assert.ok(await ev('document.documentElement.classList.contains("light")'));
-    await key('Escape'); await sleep(30); assert.match(await text('#pin'), /5555 6666/); assert.ok(await ev('document.querySelector("#foot").offsetHeight>0'));
+    await key('Escape'); await sleep(30); await click('#another'); await sleep(40); assert.match(await text('#pin'), /5555 6666/); assert.ok(await ev('document.querySelector("#foot").offsetHeight>0'));
     assert.equal(await ev('document.querySelector("#qr")._rows'), next.codes.qr.join('')); assert.ok(await ev('document.querySelector("#qr").getBoundingClientRect().width>=150'));
     await click('#gear'); await show(OFF); await click('#gear'); await sleep(30); assert.equal(await text('h1'), 'Zebra is off'); assert.ok(await ev('!document.querySelector("#foot").offsetHeight')); await calls();
   }
@@ -310,7 +356,7 @@ test('odd or missing data never breaks the page', async () => {
 });
 test('every problem is one plain sentence with what to do', async () => {
   await open(OFF);
-  for (const [why, re] of [['no_screen', /Unlock the PC/], ['ports', /Close one of them/], ['libraries', /Start PhoneRemote\.bat/], ['certificate', /certificate/], ['cert_place', /another app.*double-click its shortcut in the PhoneRemote folder/], ['cert_read', /Nothing was replaced\. Restart the PC/]]) {
+  for (const [why, re] of [['no_screen', /Unlock the PC/], ['ports', /Close one of them/], ['libraries', /Start PhoneRemote\.bat/], ['certificate', /certificate/], ['cert_place', /another app.*double-click its shortcut in its folder\..*Open the folder$/], ['cert_read', /Nothing was replaced\. Restart the PC/]]) {
     await show({ ...OFF, fail: { why, text: '' } }); assert.match(await text('#notes'), re);
   }
   await show({ ...OFF, fail: { why: 'other', text: 'It stopped by itself.' } }); assert.equal(await text('#notes'), 'It stopped by itself.');
@@ -331,14 +377,22 @@ test('first-time help folds out with the whole fingerprint', async () => {
   await click('#helpbtn'); await sleep(60); assert.ok(await ev('document.querySelector("#help").hidden'));
 });
 test('a replaced certificate is said, and only where there is one', async () => {
-  await open({ ...ON, codes: { ...CODES, newCa: true } }); assert.match(await text('#notes'), /new certificate.*Set up an iPhone/); assert.match(await text('#helpbtn'), /^Set up an iPhone/);
+  await open({ ...ON, codes: { ...CODES, newCa: true } }); assert.match(await text('#notes'), /new certificate.*Stop the warning for good/); await click('#helpbtn'); assert.match(await text('#help'), /Stop the warning for good/i);
   await show(ON); assert.equal(await text('#notes'), ''); await show({ ...ON, codes: { ...CODES, newCa: 'yes' } }); assert.equal(await text('#notes'), '');
   await show({ ...ON, codes: { ...CODES, newCa: true, url: 'http://192.168.1.24:8765' } }); assert.doesNotMatch(await text('#notes'), /certificate/); await clean();
 });
-test('the help: Safari first, the fingerprint in rows of 8, the trust switch, and no tapping past a later warning', async () => {
-  await open(ON); await click('#helpbtn'); const t = await text('#help');
-  assert.match(t, /Safari and type the address.*Only this once.*Show Details.*Remove the .not private. warning.*all 6 steps there: remove the old profile, download, compare, install, turn on trust, check.*SHA-256.*Certificate Trust Settings.*Still a warning\?.*VPN & Device Management.*Don.t tap past it, and don.t enter the PIN/s);
+test('the help: two steps to go on, and the phone\u2019s own six to stop the warning', async () => {
+  await open(ON); assert.equal(await text('#helpbtn'), 'First time with an iPhone? It warns once; here is how to go on.'); await click('#helpbtn'); const t = await text('#help');
+  assert.match(t, /^Just connect Scan the code\..*Show Details.*visit this website.*Stop the warning for good .*old name, PhoneRemote\. Remove the old one\..*Download\..*Compare\..*on your PC's screen\. If it isn't, don't install it\. [0-9A-F ]+ Install\..*Turn on trust\..*Check\..*Still a warning\?.*VPN|^Just connect.*Don't tap past the warning, and don't enter your PIN/is);
+  assert.doesNotMatch(t, /README|scan the code yet|Tether window/i); assert.match(t, /Firewall & network protection.*Private beside Python/);
+  const phone = fs.readFileSync(path.join(HERE, '..', 'static', 'index.html'), 'utf8').match(/<ol class="steps">[\s\S]*?<\/ol>/)[0].replace(/<!--(phone|finger)-->[\s\S]*?<!--\/\1-->/g, '').replace(/<[^>]*>/g, '').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  assert.equal(await ev('(()=>{const o=document.querySelectorAll("#help ol")[1].cloneNode(true);o.querySelector("#finger").remove();return o.textContent.replace(/\\s+/g," ").trim()})()'), phone, 'word for word what the phone shows'); assert.equal(await ev('document.querySelectorAll("#help ol")[1].children.length'), 6);
   assert.deepEqual(await ev('[...document.querySelectorAll("#finger span")].map(n=>n.textContent.trim().split(" ").length)'), [8, 8, 8, 8]); await clean();
+});
+test('a missing part: what to do, and a button that opens the folder', async () => {
+  await open({ ...OFF, fail: { why: 'libraries', text: 'aiohttp' } }); assert.match(await text('#notes'), /Run its start file once.*Open the folder$/); await click('#notes .btn'); assert.deepEqual(await calls(), [['open_folder']]);
+  await ev('void(window.answer.open_folder={ok:false})'); await click('#notes .btn'); await sleep(40); assert.match(await text('.toast'), /Could not open the folder/);
+  await show({ ...OFF, fail: { why: 'no_screen', text: '' } }); assert.equal(await ev('document.querySelectorAll("#notes .btn").length'), 0); await clean();
 });
 test('closing asks here: Escape or a press beside it keeps it on, yes turns off and then closes', async () => {
   await open({ ...ON, phones: [IPHONE] });
@@ -347,11 +401,11 @@ test('closing asks here: Escape or a press beside it keeps it on, yes turns off 
   assert.equal(await text('#askp'), 'Your iPhone is connected.'); assert.equal(await text('#askyes'), 'Turn off and close'); await sleep(200); await shot('ask');
   await key('Escape'); await sleep(30); assert.equal(await ev('!!document.querySelector("#ask")'), false); assert.deepEqual(await calls(), []);
   for (const how of ['document.querySelector(".veil").dispatchEvent(new MouseEvent("mousedown",{bubbles:true}))', 'document.querySelector("#ask .chead .btn").click()', 'document.querySelector("#askno").click()']) {
-    await ev('window.tether.askClose(["iPhone"])'); assert.equal(await ev('document.activeElement.id'), 'askyes'); await ev(how); await sleep(30); assert.equal(await ev('!!document.querySelector("#ask")'), false, how);
+    await ev('window.tether.askClose(["iPhone"])'); assert.equal(await ev('document.activeElement.id'), 'askno', 'never on the red one'); await ev(how); await sleep(30); assert.equal(await ev('!!document.querySelector("#ask")'), false, how);
   }
   assert.deepEqual(await calls(), []);
   for (const [n, t] of [[['iPhone', 'iPhone'], '2 iPhones are connected.'], [['iPhone', 'iPhone', 'iPad'], '2 iPhones and an iPad are connected.'], [['Browser'], 'A browser is connected.'], [['Android', 'iPad'], 'An Android phone and an iPad are connected.'], [[], 'A phone is connected.']]) { await ev((x) => window.tether.askClose(x), n); assert.equal(await text('#askp'), t); }
-  await key('Enter'); await sleep(50); assert.deepEqual(await calls(), [['turn_off']]); assert.equal(await text('#askyes'), 'Turning off…');
+  await ev('document.querySelector("#askyes").focus()'); await key('Enter'); await sleep(50); assert.deepEqual(await calls(), [['turn_off']]); assert.equal(await text('#askyes'), 'Turning off…');
   await key('Escape'); await sleep(30); assert.ok(await ev('!!document.querySelector("#ask")'));
   await show({ ...OFF, status: 'stopping' }); await sleep(30); assert.deepEqual(await calls(), []);
   await show(OFF); await sleep(50); assert.deepEqual(await calls(), [['quit']], 'for good: win_close might only put the window away'); await clean();
@@ -381,8 +435,8 @@ test('the PIN is never copied as plain text: any copy that touches it goes throu
 });
 test('large text (150 %): the window as small as it gets still shows a code that decodes, and nothing runs off', async () => {
   for (const [w, h, dpr] of [[227, 280, 1.5], [267, 507, 1.5], [272, 336, 1.25], [227, 280, 1.875]]) {
-    await open({ ...ON, phones: [IPHONE] }, { w, h, dpr }); const where = `${w}x${h}@${dpr}`; await shot('large-' + w);
-    const bad = await ev(`[...document.querySelectorAll('main *,footer *,.chrome *')].filter(n=>{if(!n.getClientRects().length||n.closest('.sr')||n.closest('svg'))return false;const r=n.getBoundingClientRect();return r.left<-.5||r.right>innerWidth+.5||(getComputedStyle(n).display!=='inline'&&n.scrollWidth>n.clientWidth+1&&n.clientWidth>0)}).map(n=>n.tagName+'.'+n.id+n.className+' '+n.innerText.slice(0,60)+n.scrollWidth+'/'+n.clientWidth)`);
+    await open({ ...ON, phones: [IPHONE] }, { w, h, dpr }); const where = `${w}x${h}@${dpr}`; await click('#another'); await sleep(40); await shot('large-' + w);
+    const bad = await ev(`[...document.querySelectorAll('main *,footer *,.chrome *')].filter(n=>{if(!n.getClientRects().length||n.closest('.sr')||n.closest('svg'))return false;const r=n.getBoundingClientRect();return r.left<-.5||r.right>innerWidth+.5||(getComputedStyle(n).display!=='inline'&&!n.matches('.lights button')&&n.scrollWidth>n.clientWidth+1&&n.clientWidth>0)}).map(n=>n.tagName+'.'+n.id+n.className+' '+n.innerText.slice(0,60)+n.scrollWidth+'/'+n.clientWidth)`);
     assert.deepEqual(bad, [], where); await ev('document.querySelector("#qr").scrollIntoView({block:"center"})'); await sleep(40);
     const seen = decode(await shot()); assert.deepEqual(seen.flatMap((x, i) => x === LINK ? [] : [`view ${i}: ${x ? 'something else' : 'nothing'}`]), [], where);
   }
@@ -428,9 +482,12 @@ test('text is readable in both looks (4.5 : 1) and every control has a name', as
   }
 });
 test('keyboard: Tab reaches every control in order', async () => {
-  await open({ ...ON, phones: [IPHONE, IPAD] }); const seen = [];
-  for (let i = 0; i < 9; i++) { await key('Tab'); seen.push(await ev('document.activeElement.id||document.activeElement.textContent')); }
-  assert.deepEqual(seen.filter((x) => x !== 'scroller').slice(0, 8), ['gear', 'copypin', 'copyurl', 'alloff', 'Disconnect', 'Disconnect', 'helpbtn', 'off']);
+  for (const codes of [[], ['copypin', 'copyurl']]) {
+    await open({ ...ON, phones: [IPHONE, IPAD] }); if (codes.length) { await click('#another'); await sleep(40); }
+    const want = ['gear', 'another', ...codes, 'helpbtn', 'alloff', 'Disconnect', 'Disconnect', 'off'], seen = [];
+    for (let i = 0; i < want.length + 1; i++) { await key('Tab'); seen.push(await ev('document.activeElement.id||document.activeElement.textContent')); }
+    assert.deepEqual(seen.filter((x) => x !== 'scroller').slice(0, want.length), want);
+  }
 });
 test('motion: the family curve, at most 480 ms, at most 40 px away, nothing left over; none with reduced motion', async () => {
   await open(OFF, { calm: false });

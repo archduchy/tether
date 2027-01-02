@@ -55,8 +55,12 @@ try {
     });
     await check('the ring comes at the finger, wider than it, and goes; it takes no touches', async () => {
       const x = pic.x + 40, y = pic.y - 20;
-      await touch('touchStart', [[x, y]]); await sleep(400); assert.equal(await p.eval(`document.getElementById('ring').hidden`), true, 'too early');
+      // timed in the page: a busy PC answers this script late
+      await p.eval(`(()=>{const n=document.getElementById('ring'),t=window.ringTimes={};addEventListener('touchstart',()=>{t.down=performance.now()},{capture:true,once:true});
+        const o=new MutationObserver(()=>{if(!n.hidden){t.ring=performance.now();o.disconnect()}});o.observe(n,{attributes:true,attributeFilter:['hidden']})})();0`);
+      await touch('touchStart', [[x, y]]);
       await p.eval(`new Promise((r,no)=>{setTimeout(()=>no(new Error('no ring')),3000);const t=setInterval(()=>{if(!document.getElementById('ring').hidden){clearInterval(t);r(0)}},8)})`);
+      const after = await p.eval('ringTimes.ring-ringTimes.down'); assert.ok(after > 400, 'too early: ' + after);
       const at = await p.eval(`(()=>{const n=document.getElementById('ring'),a=n.getAnimations();a.forEach(x=>{x.pause();x.currentTime=250});const r=n.getBoundingClientRect(),o={x:r.left+r.width/2,y:r.top+r.height/2,w:r.width,op:getComputedStyle(n).opacity,top:document.elementFromPoint(${x},${y}).id,n:a.length};return o})()`);
       assert.ok(Math.abs(at.x - x) < 1 && Math.abs(at.y - y) < 1 && at.w > 80 && at.op === '1' && at.top === 'cv' && at.n === 1, JSON.stringify(at));
       await touch('touchEnd', []); await sleep(700); assert.equal(await p.eval(`document.getElementById('ring').hidden`), true);

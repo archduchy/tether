@@ -26,6 +26,7 @@ from pathlib import Path
 from . import child as ch
 from . import winapi
 from .about import LAUNCHER, NAME, ROOT, version
+from .consent import FILE, Consent
 from .window import Api, Window
 
 FIRST_PORT = int(os.environ.get("TETHER_TEST_PORT") or 8862)  # runs side by side get a range of their own, 60 ports each
@@ -78,12 +79,13 @@ def spare_port() -> int:
     raise OSError("no spare port")
 
 
-def command(port: int, script: str | None) -> list[str]:
+def command(port: int, script: str | None, agreed: Path | None = None) -> list[str]:
+    """agreed: the file with the yes to the first question, which the real server wants to see."""
     py = ch.python()
     if not py and not script:
         raise OSError("no .venv for the server")
     return [str(py or sys.executable), "-B", script or str(ROOT / "server.py"), "--window", "--http", "--view-only",
-            "--port", str(port)]
+            "--port", str(port), *(["--agreed", str(agreed)] if agreed else [])]
 
 
 class Phone:
@@ -193,8 +195,9 @@ def main(argv=None) -> int:
 
     port, data = spare_port(), Path(tempfile.mkdtemp(prefix="tethertest-"))
     copied, secrets, done = [], [], threading.Event()
+    Consent(data / FILE).agree()
     me = Window(data, hidden=True, put=lambda text, secret: copied.append((text, secret)) or True,
-                command=command(port, script), find=lambda mine: [])
+                command=command(port, script, data / FILE), find=lambda mine: [])
     c = me.control
     on = lambda: c.status == "on"
 
@@ -273,6 +276,9 @@ def main(argv=None) -> int:
             check("a scripted phone signs in and connects", a.sign_in(codes["pin"]) == 200 and a.connect())
             check("the window knows it", wait(lambda: [p["name"] for p in phone()] == ["iPhone"], 8), len(phone()))
             check("and shows it", wait(lambda: "iPhone" in body(), 5))
+            check("the codes are one line now", wait(lambda: not shows(codes["pin"]) and "Connect another phone" in body(), 5))
+            js("document.getElementById('another').click()")
+            check("and there for another phone", wait(lambda: shows(codes["pin"]), 5))
             js("window.pywebview.api.win_stay(false)")  # the X ends it: how it is put away is in tests/window_check.py
             wait(lambda: not me.more.stay, 5)
             js("document.getElementById('wclose').click()")
@@ -389,7 +395,8 @@ def crash(check, script, signing_out=False) -> None:
 
 
 def victim(data: Path, port: int, script) -> int:
-    me = Window(data, hidden=True, command=command(port, script), find=lambda mine: [])
+    Consent(data / FILE).agree()
+    me = Window(data, hidden=True, command=command(port, script, data / FILE), find=lambda mine: [])
 
     def drive(me):
         if me.ready.wait(60):

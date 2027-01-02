@@ -274,15 +274,15 @@ test('From iPhone: nothing copied or a picture, a closed bubble, one never answe
   const no = await withPc({ answer: { status: 409, body: { error: 'locked' } } }); copied(no, async () => 'x');
   await no.press('#fromBtn'); await no.run(20); assert.match(no.status, /locked/);
 });
-test('From iPhone is only there where it can work: not without HTTPS, not on a view-only PC; it says which phone', async () => {
+test('Paste from iPhone is only there where it can work: not without HTTPS, not on a view-only PC; it says which phone', async () => {
   const hidden = app => ['#fromBtn', '#stripPaste'].map(id => app.$(id).hidden);
   assert.deepEqual(hidden(await withPc()), [false, false]);
   assert.deepEqual(hidden(await withPc({ before: a => { delete a.globals.navigator.clipboard; } })), [true, true]);
   assert.deepEqual(hidden(await withPc({ meta: { pc: false, ro: true } })), [true, true]);
   const app = await withPc(); const want = /iPhone/.test(app.globals.navigator.userAgent) ? 'iPhone' : 'phone';
-  assert.equal(app.$('#fromBtn').textContent, 'From ' + want); assert.equal(app.$('#stripPaste').getAttribute('aria-label'), 'Paste from ' + want);
+  assert.equal(app.$('#fromBtn').textContent, 'Paste from ' + want); assert.equal(app.$('#stripPaste').getAttribute('aria-label'), 'Paste from ' + want);
 });
 test('the help names every new thing', () => {
   const help = read('index.html').split('id="help"')[1].split('</section>\n\n')[0];
-  for (const w of ['next tap, drag or scroll', 'Double-tap one and it stays on', 'From iPhone', 'Hold middle', 'ring', 'F1 to F12']) assert.ok(help.includes(w), w);
+  for (const w of ['next tap, drag or scroll', 'Double-tap one and it stays on', 'Paste from iPhone', 'Hold middle', 'ring', 'F1 to F12']) assert.ok(help.includes(w), w);
 });

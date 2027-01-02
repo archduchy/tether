@@ -182,7 +182,8 @@ class Shell:
             env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("ELECTRON_", "NODE_", "CHROME_"))}
             env.update(OVERARCH_SHELL_PIPE=address, OVERARCH_SHELL_T0=str(int(time.time() * 1000)))
             Path(profile).mkdir(parents=True, exist_ok=True)
-            self.proc = subprocess.Popen([str(exe), f"--user-data-dir={Path(profile).resolve()}", f"--shell-name={name}"], env=env,
+            self.proc = subprocess.Popen([str(exe), f"--user-data-dir={Path(profile).resolve()}", f"--shell-name={name}",
+                                          *(["--mute-audio"] if cfg.get("hidden") or os.environ.get("TESTS_SILENT") == "1" else [])], env=env,
                                          cwd=str(exe.parent), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                          stderr=subprocess.DEVNULL)
             self.job = _Job(int(self.proc._handle))

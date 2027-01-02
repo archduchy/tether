@@ -51,7 +51,8 @@ async function launch({ on = true, ro = false, list = boards(), pc = {}, ...opt 
   app.asked = asked; app.store = store; app.names = () => asked.map(q => q.name);
   app.wrote = () => asked.filter(q => !['state', 'boards', 'board', 'picture'].includes(q.name)).map(q => [q.name, q.body]);
   app.cards = () => app.document.querySelectorAll('.t-board');
-  app.open = async (k = 0) => { await app.press('#tasteBtn'); await app.run(100); if (k !== null) { await app.press(app.cards()[k]); await app.run(200); } };
+  app.enter = async () => { if (!app.$('#tasteBtn').hidden) return app.press('#tasteBtn'); await app.press('#moreBtn'); await app.press('#tasteRow'); };
+  app.open = async (k = 0) => { await app.enter(); await app.run(100); if (k !== null) { await app.press(app.cards()[k]); await app.run(200); } };
   app.at = () => app.document.querySelectorAll('.t-thumb').findIndex(t => t.getAttribute('aria-current') === 'true');
   app.lit = () => app.document.querySelectorAll('#tasteVotes button').filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.dataset.v);
   app.finger = (type, x, y, id = 1) => app.fire('#tasteStage', type, { pointerId: id, pointerType: 'touch', button: 0, clientX: x, clientY: y });
@@ -68,7 +69,7 @@ test('without Overarch 2.0.0 nothing of it shows, and the rest works', async () 
     assert.deepEqual([...new Set(app.names())], ['state']);
     await app.press('#moreBtn'); assert.equal(app.get('sheet'), 'more');
     app.store.on = true; await app.run(61000);   // Overarch was updated meanwhile
-    assert.equal(app.$('#tasteBtn').hidden, !!opt.pc);
+    assert.equal(app.$('#tasteRow').hidden, !!opt.pc);
   }
 });
 test('the way in says how many boards wait, and asks seldom', async () => {
@@ -78,7 +79,10 @@ test('the way in says how many boards wait, and asks seldom', async () => {
   const was = app.asked.length; await app.run(60000);
   assert.ok(app.asked.length - was <= 3, 'three small questions a minute at most');
   app.store.list.forEach(b => { b.done = true; }); app.store.rev++; await app.run(20100);
-  assert.equal(app.$('#tasteNum').hidden, true); assert.equal(app.$('#tasteBtn').getAttribute('aria-label'), 'Taste');
+  assert.equal(app.$('#tasteBtn').hidden, true, 'nothing waits: the bar has its room back'); assert.equal(app.$('html').classList.contains('t-eight'), false);
+  assert.equal(app.$('#tasteRow').hidden, false, 'Settings keeps the way in');
+  app.store.list[0].done = false; app.store.rev++; await app.run(20100);
+  assert.equal(app.$('#tasteBtn').hidden, false); assert.equal(text(app, '#tasteNum'), '1');
   await app.hide(); const n = app.asked.length; await app.run(120000); assert.equal(app.asked.length, n, 'nothing while the phone is in the pocket');
 });
 test('Settings has a way in too (a small phone has no room in the dock), and the settings close', async () => {

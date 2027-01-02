@@ -111,7 +111,78 @@ test('a notice never covers up that the connection is gone', async () => {
   app.get("notify('Something')");
   assert.equal(app.status, 'Something');
   app.pc.up = false; app.ws.end(1006); await app.run(1100);
-  assert.match(app.status, /Disconnected|Connecting/);
+  assert.equal(app.status, 'Not connected. Trying again…');
+});
+
+// ------------------------------------------------------------ while the PC is gone: nothing vanishes silently, nothing comes out later
+const LATE = ['key', 'combo', 'text', 'click', 'down', 'scroll'];
+const inputs = app => app.all('/ws').flatMap(s => s.sent).filter(m => LATE.includes(m.t)).map(m => m.t);
+const goneNote = app => (app.$('#goneNote').shown ? app.$('#goneNote').textContent : '');
+const MISSED = "That didn't reach the PC and won't be sent later";
+
+test('pressed while the PC is gone: a message each time, and nothing of it goes out when the PC is back', async () => {
+  const app = await launch({ storage: { mode: 'direct' } });
+  await app.press('#keysBtn'); await app.run(500);
+  app.pc.up = false; app.ws.end(1006); await app.run(500);
+  const presses = { Esc: () => app.press('#keys [data-k="esc"]'), 'held Backspace': () => app.press('#keys [data-k="backspace"]', 900), Ctrl: () => app.press('#keys [data-mod="ctrl"]'),
+    Hold: () => app.press('#holdBtn'), 'right click': () => app.press('[data-click="right"]'), Left: () => app.press('#lcBtn') };
+  for (const [name, press] of Object.entries(presses)) {
+    app.get("noticeUntil = 0; updateStatus()"); assert.equal(goneNote(app), '', name);
+    await press(); await app.run(400);
+    assert.equal(goneNote(app), MISSED, name);
+  }
+  assert.equal(app.get('mods.size'), 0, 'Ctrl must not wait for the next key either'); assert.equal(app.get('held'), false);
+  app.pc.up = true; await app.run(30000);
+  assert.equal(app.ws.readyState, 1); assert.deepEqual(inputs(app), []);
+  await app.press('#keys [data-k="esc"]'); assert.deepEqual(inputs(app), ['key'], 'and now it works again');
+});
+
+test('a tap on the picture and words from the phone keyboard are refused the same way', async () => {
+  const app = await launch({ storage: { mode: 'direct' } });
+  await app.press('#typeBtn'); app.pc.up = false; app.ws.end(1006); await app.run(500);
+  const kb = app.$('#kb'); kb.value += 'secret'; await app.fire(kb, 'input', { data: 'secret' }); await app.run(20);
+  assert.equal(goneNote(app), MISSED); assert.equal(kb.value, '    ', 'or a correction would delete on the PC what never got there');
+  await app.fire(kb, 'keydown', { key: 'Enter' }); kb.blur();
+  app.get("noticeUntil = 0; updateStatus()");
+  await app.tap(200, 60); await app.run(400); assert.equal(goneNote(app), MISSED);
+  app.pc.up = true; await app.run(30000); assert.deepEqual(inputs(app), []);
+});
+
+test('an unanswered connection after waking up refuses presses too, and nothing is written into it', async () => {
+  const app = await launch(); await app.press('#keysBtn'); await app.run(300);
+  await app.hide(); app.pc.up = false; await app.freeze(60000); await app.show(); await app.run(900);
+  assert.equal(app.ws.readyState, 1); await app.press('#keys [data-k="esc"]');
+  assert.deepEqual(inputs(app), []); assert.equal(goneNote(app), MISSED);
+});
+
+test('what was pressed just before the connection broke: the page says it may not have arrived', async () => {
+  const app = await launch(); await app.press('#keysBtn'); await app.run(3000);
+  app.pc.up = false; await app.press('#keys [data-k="esc"]'); await app.run(7000);
+  assert.equal(goneNote(app), 'What you pressed last may not have reached the PC');
+  const calm = await launch(); await calm.press('#keysBtn'); await calm.press('#keys [data-k="esc"]'); await calm.run(5000);
+  calm.pc.up = false; calm.ws.end(1006); await calm.run(700); assert.equal(goneNote(calm), '', 'the PC has answered since');
+});
+
+test('what needs the PC is dim, Try now tries at once, and after 15 s the page asks what to look at', async () => {
+  const app = await launch(); await app.press('#keysBtn'); await app.run(300);
+  const gone = () => app.$('html').classList.contains('gone'), esc = app.$('#keys [data-k="esc"]');
+  assert.ok(!gone() && app.$('#tryBtn').hidden);
+  app.pc.up = false; app.ws.end(1006); await app.run(100); assert.ok(!gone(), 'not for the blink of an eye');
+  await app.run(600); assert.ok(gone() && !app.$('#tryBtn').hidden); assert.equal(esc.getAttribute('aria-disabled'), 'true');
+  assert.equal(app.status, 'Not connected. Trying again…'); assert.equal(goneNote(app), '');
+  await app.run(13000); assert.equal(goneNote(app), ''); await app.run(2500);
+  assert.equal(goneNote(app), 'Is the PC on and Tether turned on?'); assert.equal(app.status, 'Not connected. Trying again…');
+  await app.run(20000);   // it waits up to 10 s between two attempts by now
+  app.get("clearTimeout(retryTimer); retryTimer = setTimeout(() => {}, 1e6)");
+  const n = app.all('/ws').length; app.pc.up = true; await app.press('#tryBtn'); await app.run(300);
+  assert.equal(app.all('/ws').length, n + 1); assert.equal(app.status, ''); assert.ok(!gone() && app.$('#tryBtn').hidden); assert.equal(goneNote(app), ''); assert.equal(esc.getAttribute('aria-disabled'), null);
+});
+
+test('an attempt under way is not thrown away by Try now, and signing out takes the line with it', async () => {
+  const app = await launch(); app.pc.up = false; app.ws.end(1006); await app.run(1600);
+  const n = app.all('/ws').length; assert.equal(app.ws.readyState, 0); await app.press('#tryBtn'); await app.press('#tryBtn'); assert.equal(app.all('/ws').length, n);
+  app.pc.up = true; await app.run(8000); app.pc.up = false; app.ws.end(1006); await app.run(600);
+  app.get("showLogin('')"); assert.ok(app.$('#tryBtn').hidden); assert.ok(!app.$('html').classList.contains('gone'));
 });
 
 test('53/113: an attempt that hangs is given up and tried again', async () => {
@@ -633,4 +704,34 @@ test('51/115: the sound engine stops with the session, with 4002, and after some
   c.pc.up = true; await c.run(8000);
   assert.equal(c.sound.state, 'running');
   assert.equal(c.aws.readyState, 1);
+});
+
+// ------------------------------------------------------------ when it was pressed: the PC leaves out what comes late
+test('every press and every ping says when it was, on the page\'s own clock; letting go and moving need not', async () => {
+  const app = await launch({ storage: { mode: 'direct' } }); await app.press('#keysBtn'); await app.run(300);
+  const at = app.clock.now; await app.press('#keys [data-k="esc"]');
+  const key = app.sent('key').at(-1); assert.ok(key.pt >= at && key.pt <= app.clock.now, String(key.pt)); assert.equal(key.e, 0);
+  await app.press('#holdBtn'); await app.press('#holdBtn'); await app.run(50);
+  assert.ok(app.sent('down').at(-1).pt > key.pt); assert.equal(app.sent('up').at(-1).pt, undefined);
+  app.get("sendText('hi'); sendKeys(['ctrl', 'c']); send({ t: 'scroll', dy: 5, dx: 0 })");
+  for (const t of ['text', 'combo', 'scroll']) assert.equal(app.sent(t).at(-1).pt, app.clock.now, t);
+  await app.run(2100); const ping = app.sent('ping').at(-1); assert.equal(ping.n, ping.at); assert.equal(ping.e, 0);
+});
+
+test('a clock that stood still while the phone slept begins a new era, one that ran on does not', async () => {
+  const app = await launch(), eras = () => app.sent('ping').map(m => m.e);
+  await app.hide(); await app.freeze(600000); await app.show(); await app.run(50); assert.equal(eras().at(-1), 0);
+  await app.hide(); app.clock.wall += 600000; await app.show(); await app.run(50);   // Date went on, performance.now() didn't
+  assert.equal(eras().at(-1), 1, 'the ping on waking says so already');
+  for (let i = 0; i < 4; i++) { app.clock.wall += 200; await app.run(2000); }
+  assert.equal(eras().at(-1), 2, 'small steps add up'); await app.run(6000); assert.equal(eras().at(-1), 2);
+  app.clock.wall += 3000; app.get("sendKeys(['a'])"); assert.equal(app.sent('key').at(-1).e, 3, 'a press notices it too');
+});
+
+test('the PC refused something that came late: the page says so and forgets what its text box holds', async () => {
+  const app = await launch(); await app.press('#typeBtn'); await app.run(300);
+  const kb = app.$('#kb'); kb.value += 'word'; await app.fire(kb, 'input', { data: 'word' }); await app.run(20); assert.equal(app.sent('text').length, 1);
+  app.ws.recv({ t: 'late' }); await app.run(20);
+  assert.equal(app.status, "That reached the PC too late, so it wasn't done"); assert.equal(kb.value, '    ');
+  kb.value = '   '; await app.fire(kb, 'input', {}); assert.equal(app.sent('key').filter(m => m.key === 'backspace').length, 1, 'not one for each letter that never got there');
 });

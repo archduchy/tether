@@ -20,7 +20,7 @@ import tempfile
 import time
 import unittest
 import warnings
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -100,7 +100,7 @@ class Case(unittest.IsolatedAsyncioTestCase):
             p.__enter__()
             self.addCleanup(p.__exit__, None, None, None)
         for state in ("SESSIONS", "FAILS", "LOCKED", "RECENT_FAILS", "KNOWN_IPS", "LOGINS_IN_FLIGHT", "OPEN_SOCKETS",
-                      "CLIENTS", "UNRELEASED", "KEYS_DOWN", "SAID"):
+                      "CLIENTS", "UNRELEASED", "KEYS_DOWN", "SAID", "LAST_HERE", "LAST_CONNECTED", "PAGE_CLOCKS"):
             getattr(S, state, set()).clear()
         S.SCREENS[:] = [mock.Mock(rect={"left": left, "top": 0, "width": w, "height": h}, next_gdi=0.0)
                         for left, w, h in ((0, 2560, 1440), (-1920, 1920, 1080), (2560, 1920, 1080))]
@@ -1075,27 +1075,42 @@ class Certificate(Case):
 
 
 class Startup(Case):
-    def run_main(self, *args):
+    def run_main(self, *args, agreed=True, pipe=None):
         """main() up to the search for screens, which finds none."""
         stdout = io.TextIOWrapper(io.BytesIO(), "utf-8")
         with mock.patch.object(sys, "argv", ["server.py", *args]), mock.patch.object(sys, "stdout", stdout), \
                 mock.patch.object(S, "find_screens", lambda: []), \
                 mock.patch.object(S, "keep_console_responsive", lambda: None), \
-                mock.patch.object(S, "MISSING", []), self.assertRaises(SystemExit) as end:
+                mock.patch.object(S.consent.Consent, "settled", lambda _me: agreed), \
+                mock.patch.object(S.consent, "ask_in_console", lambda _consent: False), \
+                mock.patch.object(S, "MISSING", []), mock.patch.object(S, "PIPE", pipe), self.assertRaises(SystemExit) as end:
             S.main()
         return str(end.exception.code)
 
-    def test_the_fixed_pin(self):  # 7
-        with mock.patch.object(S, "PIN_DIGITS", 0):
-            self.assertIn("no screen", self.run_main("--pin", " hunter2x "))
-            self.assertEqual((S.PIN, S.PIN_DIGITS), ("hunter2x", 0))
-            self.assertIn("no screen", self.run_main("--pin", "p" * 256))
-            self.assertIn("at most", self.run_main("--pin", "p" * 257))
-            for short in ("12345", " 12345 ", "", "        "):
-                self.assertIn("at least", self.run_main("--pin", short))
-            self.run_main()
+    def test_the_pin_is_always_a_new_one_of_8_digits(self):  # 7
+        seen = set()
+        for _ in range(3):
+            self.assertIn("no screen", self.run_main())
             self.assertRegex(S.PIN, "^[0-9]{8}$")
             self.assertEqual(S.PIN_DIGITS, 8)
+            seen.add(S.PIN)
+        self.assertEqual(len(seen), 3)
+        before, err = S.PIN, io.StringIO()
+        with redirect_stderr(err):
+            self.assertEqual(self.run_main("--pin", "48210735"), "2")  # argparse: no such argument
+        self.assertIn("--pin", err.getvalue())
+        self.assertEqual(S.PIN, before)
+
+    def test_without_a_yes_nothing_starts(self):
+        before = S.PIN, S.KEY
+        self.assertEqual(self.run_main(agreed=False), "0")
+        self.assertEqual((S.PIN, S.KEY), before, "no code is made")
+        for said, why in ((False, "not_agreed"), (True, "no_screen")):  # --window typed by hand: nobody has asked
+            pipe = mock.Mock()
+            pipe.fail.side_effect = lambda *_: sys.exit(1)
+            self.run_main("--window", agreed=said, pipe=pipe)
+            self.assertEqual(pipe.fail.call_args[0][0], why)
+            self.assertEqual((S.PIN, S.KEY) == before, not said)
 
     def test_a_wrong_address_is_said(self):  # 31
         with mock.patch.object(S, "wifi_ip", lambda: "192.168.1.5"):

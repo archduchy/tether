@@ -51,9 +51,9 @@ html, body { margin:0; height:100%; background:var(--canvas); color:var(--ink);
 button { font:inherit; color:inherit; background:none; border:0; padding:0; margin:0; flex:none; cursor:pointer; -webkit-appearance:none; appearance:none;
   touch-action:manipulation; }   /* quick repeated taps (Vol+, ⌫) mustn't double-tap-zoom the page */
 button:disabled { opacity:.45; }
-:is(button, a, input, textarea):focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+:is(button, a, input, textarea, summary):focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
 :is(#loginBtn, .cap.on):focus-visible { outline-offset:2px; }   /* a ring outside: blue on blue can't be seen */
-:root.bym :is(button, a):focus-visible { outline:0; }   /* the last input was a finger or the mouse (app.js) */
+:root.bym :is(button, a, summary):focus-visible { outline:0; }   /* the last input was a finger or the mouse (app.js) */
 h1, h2, h3, p, ol, dl, dd { margin:0; padding:0; }
 [hidden] { display:none !important; }
 .ic { width:22px; height:22px; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
@@ -158,7 +158,7 @@ h1, h2, h3, p, ol, dl, dd { margin:0; padding:0; }
 #cur[data-k="ns"] svg { transform:rotate(90deg); }
 #cur[data-k="nwse"] svg { transform:rotate(45deg); }
 #cur[data-k="nesw"] svg { transform:rotate(-45deg); }
-/* The trackpad's two mouse buttons, along the bottom of the stage (upright always, sideways in Trackpad mode).
+/* The trackpad's two mouse buttons, along the bottom of the stage (upright always, sideways while Touch is off).
    .edge: nothing is under them, so they keep clear of the phone's home bar. */
 #clicks { position:absolute; z-index:5; left:var(--sl); right:var(--right); bottom:var(--cb); box-sizing:border-box; display:flex; height:50px;
   background:var(--bar); box-shadow:inset 0 1px 0 var(--baredge); touch-action:none; }
@@ -181,7 +181,16 @@ h1, h2, h3, p, ol, dl, dd { margin:0; padding:0; }
 .spinner, #status .pill::before { content:''; flex:none; width:7px; height:7px; border-radius:50%; background:var(--orange); }
 /* #status is only the place (and what a screen reader follows): in it the pill on the picture and one toast. It makes no
    layer of its own, so the pill can lie under the sheets and the toast over them. */
-#status { position:absolute; top:calc(8px + var(--top) + var(--vtop)); left:calc(8px + var(--sl)); max-width:calc(100vw - 16px - var(--sl) - var(--sr) - var(--right)); pointer-events:none; }
+#top { position:absolute; top:calc(8px + var(--top) + var(--vtop)); left:calc(8px + var(--sl)); max-width:calc(100vw - 16px - var(--sl) - var(--sr) - var(--right)); display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; pointer-events:none; }
+#status { min-width:0; max-width:100%; }
+.gone #status .pill { height:31px; }   /* as high as the button beside it */
+/* The PC is gone (app.js, drawGone): a button to try at once, and a line under it. What needs the PC is dim. Upright it
+   all stands in the free lines over a sheet, sideways at the foot of the open one. */
+#tryBtn { position:relative; z-index:16; min-height:31px; height:31px; padding:0 14px; color:#fff; background:var(--btn); pointer-events:auto; }
+#tryBtn::after { content:''; position:absolute; inset:-7px -6px; }
+#goneNote { position:relative; z-index:16; margin:0; padding:6px 12px; border-radius:12px; font-size:12.5px; line-height:1.4; color:var(--osdink); background:var(--osd); box-shadow:var(--osdsh); }
+.gone #veil > * { visibility:hidden; }   /* the line on top says it */
+.gone :is([data-k], [data-mod], [data-click], [data-power], #holdBtn, #holdMidBtn, .clk, #typeBtn, #winBtn, #lookBtn, #winList button, #pasteBtn, #pasteEnterBtn, #putBtn, #fromBtn, #stripPaste, #clipBtn, #shotBtn, #fileBtn, #folderBtn) { opacity:.4; }
 #status .pill { position:relative; z-index:10; box-sizing:border-box; display:flex; align-items:center; gap:8px; height:28px; padding:0 12px; border-radius:99px;
   font:500 12.5px/1 var(--sans); white-space:nowrap; overflow:hidden; color:var(--osdink); background:var(--osd); box-shadow:var(--osdsh); }
 #status[data-state="ok"] .pill::before { background:var(--green); }
@@ -201,8 +210,13 @@ h1, h2, h3, p, ol, dl, dd { margin:0; padding:0; }
 .sheeted .toast { left:calc(8px + var(--sl)); bottom:auto; top:calc(8px + var(--top) + var(--vtop)); max-width:calc(100vw - 16px - var(--sl) - var(--sr)); padding:3px 12px; font-size:12px; line-height:14px; }
 .sheeted .pill:has(+ .toast:not([hidden])) { visibility:hidden; }
 .rail.sheeted { --free:calc(100vw - 24px - var(--sl) - max(var(--right), var(--sr)) - min(400px, 62vw)); }
-.rail[data-sheet="keys"] { --free:calc(100vw - 24px - var(--sl) - max(var(--right), var(--sr)) - min(560px, 76vw)); }
-.rail.sheeted #status { max-width:var(--free); }
+.rail[data-sheet="keys"] { --free:calc(100vw - 24px - var(--sl) - max(var(--right), var(--sr)) - min(600px, 76vw)); }
+.rail.sheeted #top { max-width:var(--free); }
+.gone:not(.rail) .sheet { max-height:min(54vh, var(--avail) - 84px); }
+.gone:not(.rail) .sheet.tall { max-height:min(76vh, var(--avail) - 84px); }
+.rail.sheeted.gone #top { --w:min(400px, 62vw); z-index:16; top:auto; left:auto; right:calc(max(var(--right), var(--sr)) + 8px); bottom:calc(var(--bottom) + 8px); box-sizing:border-box; width:var(--w); max-width:none;
+  padding:10px 16px; border-top:1px solid var(--line); border-radius:0 0 16px 16px; background:var(--card); }
+.rail.gone .sheet { padding-bottom:96px; }
 .rail.sheeted .toast { max-width:max(112px, var(--free)); overflow-wrap:anywhere; }
 
 /* The dock: a slim bar along the bottom; sideways on a phone it becomes a rail down the right edge (html.rail),
@@ -238,7 +252,7 @@ h1, h2, h3, p, ol, dl, dd { margin:0; padding:0; }
 
 /* Sheets: up from the dock; in from the rail when the phone is sideways */
 .sheet { position:fixed; z-index:15; left:calc(8px + var(--sl)); right:calc(8px + var(--sr)); bottom:calc(var(--bottom) + 8px); margin:0 auto; box-sizing:border-box;
-  max-width:560px; max-height:min(52vh, var(--avail) - 36px); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch;
+  max-width:560px; max-height:min(54vh, var(--avail) - 36px); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch;
   padding:0 16px 16px; border-radius:16px; background:var(--card); box-shadow:var(--shadow), 0 12px 32px rgba(0,0,0,.35); }
 /* a hair see-through: Chromium paints the rounded corners of a solid box black once it scrolls */
 @supports (color:color-mix(in srgb, red, blue)) { .sheet { background:color-mix(in srgb, var(--card) 99.5%, transparent); } }
@@ -345,14 +359,18 @@ h1, h2, h3, p, ol, dl, dd { margin:0; padding:0; }
 
 .guide { color:var(--ink2); font-size:13.5px; -webkit-user-select:text; user-select:text; }
 .guide b { color:var(--ink); font-weight:600; }
-.guide > p, .guide > section + section, .guide > section + p, .guide > p + section, .guide > .modes + p { margin-top:10px; }
-.modes { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:8px; }
-.modes section { padding:12px; border-radius:12px; background:var(--soft); }
-.modes h3 { display:flex; align-items:center; gap:7px; font-size:14px; font-weight:600; color:var(--ink); }
-.modes h3 .ic { width:18px; height:18px; color:var(--bluefg); }
-.modes p { margin-top:2px; font-size:13px; }
-.modes dl { margin-top:8px; display:grid; grid-template-columns:auto 1fr; gap:4px 12px; font-size:13px; }
-.modes dt { color:var(--ink); font-weight:600; white-space:nowrap; }
+.guide > p { margin-top:10px; }
+.guide details { border-top:1px solid var(--line); }
+.guide .sheet-h + details { border-top:0; }
+.guide summary { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:48px; color:var(--ink); font-size:14px; font-weight:600; cursor:pointer; list-style:none; touch-action:pan-y; }
+.guide summary::-webkit-details-marker { display:none; }
+.guide summary .ic { width:18px; height:18px; color:var(--mute); transition:transform .22s var(--oa-ease); }
+.guide details[open] summary .ic { transform:rotate(180deg); }
+.guide details > :last-child { margin-bottom:14px; }
+.guide details > * + * { margin-top:10px; }
+.guide details > summary + * { margin-top:0; }
+.guide dl { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; font-size:13px; }
+.guide dt { color:var(--ink); font-weight:600; white-space:nowrap; }
 /* at the top: iOS pushes the page up to show a text box that is behind its keyboard */
 #kb { position:fixed; left:0; top:0; width:1px; height:1px; opacity:0; font-size:16px; border:0; padding:0; resize:none; -webkit-user-select:text; user-select:text; }
 
@@ -365,10 +383,12 @@ h1, h2, h3, p, ol, dl, dd { margin:0; padding:0; }
 }
 /* Sideways: little height, width to spare */
 @media (max-height:480px) {
-  #keys .groups { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px 16px; }
+  #keys .groups { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); grid-auto-flow:row dense; align-items:start; gap:12px 16px; }
+  #keys .group.high { grid-row:span 2; }
   #keys .group + .group { margin-top:0; }
   #keys .group.wide { grid-column:1 / -1; }
   .rail #keys { width:min(600px, 76vw); }
+  .rail.sheeted.gone[data-sheet="keys"] #top { --w:min(600px, 76vw); }
   .nav .cap { padding-left:4px; padding-right:4px; }
   /* writing sideways: the phone keyboard leaves about 120 px, enough for the box and its buttons over the whole width */
   .rail.kbUp #send { left:calc(8px + var(--sl)); right:calc(8px + var(--sr)); top:calc(4px + var(--vtop)); bottom:calc(var(--bottom) + 4px); width:auto; padding:6px 10px; }
@@ -385,7 +405,7 @@ h1, h2, h3, p, ol, dl, dd { margin:0; padding:0; }
 @media (max-height:345px) { .rail #dock { gap:0; } .rail .tool { min-height:38px; } }
 @media (max-width:359px) {
   #dock { gap:0; padding-left:calc(4px + var(--sl)); padding-right:calc(4px + var(--sr)); }   /* seven buttons of 44 px */
-  #dock .tool { font-size:10px; } #dock .tool span { padding:0; }
+  #dock .tool { font-size:10px; letter-spacing:-.02em; } #dock .tool span { padding:0; }
   .arrows { grid-template-columns:repeat(3, 44px); }
   #pin { font-size:24px; letter-spacing:.2em; text-indent:.2em; }   /* 8 digits fit */
   .cap, .action { padding-left:6px; padding-right:6px; font-size:13px; }

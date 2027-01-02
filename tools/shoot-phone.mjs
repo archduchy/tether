@@ -31,6 +31,11 @@ try {
     await step('16-ring', p, () => p.eval(`document.documentElement.classList.add('still');ringAt(150,120);clearTimeout(ringTimer);0`));   // it stays for the picture
     await p.eval(`${$('#ring')}.hidden=true;document.documentElement.classList.remove('still');setHold('middle',true);0`);
     await step('17-middle-held', p, async () => { if (size === 'sideways') await tap('#modeBtn'); }); await p.eval(`setHold('middle',false);0`);
+    await step('18-gone', p, async () => {   // the PC is gone and does not come back; then a key is tapped
+      await p.eval(`{const s=ws;window.WebSocket=class{constructor(){this.readyState=0;setTimeout(()=>{this.readyState=3;if(this.onclose)this.onclose({code:1006})},50)}send(){}close(){this.readyState=3}};s.readyState=3;s.onclose({code:1006})}0`);
+      await sleep(700); });
+    await step('19-gone-key', p, async () => { await tap('#keysBtn'); await sleep(500); await tap('#keys [data-k]'); });
+    await p.close(); p = await br.page(url, o);
     if (size === 'upright') {
       await step('10-focus', p, async () => { await tap('#moreBtn'); await sleep(500); await p.focus($('#fsBtn')); }); await end('#more');
       await step('11-strip', p, () => tap('#typeBtn')); await p.eval(`${$('#doneBtn')}.click();0`); await sleep(400);

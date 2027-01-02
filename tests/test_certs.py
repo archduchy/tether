@@ -345,7 +345,7 @@ class Real(unittest.TestCase):
             s.settimeout(0.5)
             return s.connect_ex((self.ip, PORT)) == 0
 
-    def start(self, env):
+    def start(self, env, first=False):
         env = {**{k: v for k, v in os.environ.items() if k != "PHONEREMOTE_TEST_CERTS"}, "PYTHONIOENCODING": "utf-8", **env}
         until = time.monotonic() + 30
         while self.answers():  # the one of the test before: Windows needs a moment to clear an ended process away
@@ -356,7 +356,11 @@ class Real(unittest.TestCase):
         # Not through the .venv's python.exe: that one only starts the real one, and end() would wait for the wrong process
         env["__PYVENV_LAUNCHER__"] = sys.executable
         p = subprocess.Popen([sys._base_executable, "-B", str(STAGING / "server.py"), "--view-only", "--port", str(PORT)],
-                             cwd=self.top, env=env, stdout=log, stderr=log, **test_life.HIDDEN)
+                             cwd=self.top, env=env, stdout=log, stderr=log, stdin=subprocess.PIPE,
+                             creationflags=subprocess.CREATE_NO_WINDOW)
+        if first:  # no certificate yet: it asks before the first time
+            p.stdin.write(b"yes\n")
+        p.stdin.close()
 
         def end():
             p.kill()
@@ -392,7 +396,7 @@ class Real(unittest.TestCase):
             tls.wrap_socket(s, server_hostname="192.168.250.250")  # another address: refused
 
     def test_with_a_test_folder(self):
-        self.start({"PHONEREMOTE_TEST_CERTS": str(self.top / "certs")})
+        self.start({"PHONEREMOTE_TEST_CERTS": str(self.top / "certs")}, first=True)
         self.check(self.top / "certs")
         self.assertIn("PhoneRemote TEST CA", str(S.load_ca(self.top / "certs")[0].subject))
 
@@ -408,7 +412,9 @@ class Real(unittest.TestCase):
         self.check(old)  # a phone that has the old one installed notices nothing
         self.assertEqual(finger(new), finger(old))
         self.assertEqual(files(old), was)
-        self.assertIn("phones notice nothing", (self.top / "log.txt").read_text("utf-8"))
+        said = (self.top / "log.txt").read_text("utf-8")
+        self.assertIn("phones notice nothing", said)
+        self.assertNotIn(S.consent.YES, said)  # whoever used it before isn't asked
 
 
 if __name__ == "__main__":

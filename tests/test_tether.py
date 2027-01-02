@@ -22,9 +22,19 @@ STAGING = HERE.parent
 sys.path.insert(0, str(STAGING))
 from tether import about, clip, winapi  # noqa: E402
 from tether import child as ch  # noqa: E402
+from tether import consent as co  # noqa: E402
 from tether import control as ct  # noqa: E402
+from tether import message as msg  # noqa: E402
 from tether import window as tw  # noqa: E402
+from tether import shellwin, suitewin  # noqa: E402
 from tether.selftest import spare_port, wait  # noqa: E402
+
+
+def no_box(*_):
+    raise AssertionError("a test opened a real message box")
+
+
+tw.message_box = suitewin.StillClosing._show = no_box
 
 HIDDEN = 0x08000000
 KIT = Path(os.environ.get("OVERARCH_KIT", "D:/claude/claude app/kit"))  # the suite's shared kit, whose copies the window uses
@@ -94,7 +104,8 @@ print("PIN: " + pin + " and " + pin + " at http://x/#k=abc-DEF", file=sys.stderr
 if way == "crash": time.sleep(0.3); os._exit(7)
 if way == "phones":
     tell(t="phones", list=[dict(id="a1", name="iPhone", ip="1.2.3.4", since=5.5, watching=True), dict(id="b2", name="<b>", ip="1.2.3.5", since=6, watching=False)])
-if way == "away": tell(t="phones", list=[], away=2)
+if way == "away": tell(t="phones", list=[], away=2, absent=[dict(id="c3", name="iPhone", ip="1.2.3.6", since=7), dict(id="d4", name="iPad", ip="1.2.3.7", since=8)])
+if way == "told": tell(t="guard", unread=True, outside="203.0.113.9"); tell(t="guard", unread=1); tell(t="arrived"); tell(t="arrived")
 if way == "deaf": time.sleep(60)
 for line in sys.stdin.buffer:
     m = json.loads(line); print("got " + json.dumps(m), file=sys.stderr, flush=True)
@@ -129,12 +140,18 @@ class Temp(unittest.TestCase):
         if self.dir.exists():
             shutil.rmtree(self.dir)  # raises what keeps it
 
-    def control(self, way="", *args, **more):
+    def agreed(self, yes=True):
+        """The question before the first time, answered or still open."""
+        consent = co.Consent(self.dir / co.FILE)
+        self.assertTrue(not yes or consent.agree())
+        return consent
+
+    def control(self, way="", *args, agreed=True, **more):
         script = self.dir / "stand_in.py"
         script.write_text(STAND_IN, encoding="utf-8")
-        self.pushes, self.logs, self.put = [], [], []
+        self.pushes, self.logs, self.put, self.came = [], [], [], []
         c = ct.Control(self.dir, lambda: self.pushes.append(c.status), lambda t, s: self.put.append((t, s)) or True,
-                       command=[sys.executable, "-B", str(script), *([way] if way else []), *args], folder=self.dir,
+                       self.agreed(agreed), lambda: self.came.append(c.status), command=[sys.executable, "-B", str(script), *([way] if way else []), *args], folder=self.dir,
                        find=lambda mine: [], log=self.logs.append, **more)
         self.addCleanup(c.close)
         return c
@@ -153,7 +170,7 @@ class Server(Temp):
     def test_on_and_off(self):
         c = self.on()
         s = c.state()
-        self.assertEqual(set(s), {"status", "codes", "net", "phones", "away", "fail", "others", "version", "name"})
+        self.assertEqual(set(s), {"status", "codes", "net", "phones", "away", "absent", "ask", "guard", "fail", "others", "version", "name"})
         self.assertEqual(set(s["codes"]), {"pin", "digits", "url", "qr", "finger", "port", "movedFrom", "ip", "viewOnly", "newCa"})
         self.assertEqual(s["net"], {"ok": False, "why": "not_home", "name": "Cafe"})
         pids = c.pids()
@@ -272,10 +289,54 @@ class Server(Temp):
         c = self.on("away")
         self.assertTrue(wait(lambda: c.state()["away"] == 2, 5))
         self.assertEqual(c.state()["phones"], [])
+        self.assertEqual([(p["id"], p["name"], p["ip"], p["since"]) for p in c.state()["absent"]],
+                         [("c3", "iPhone", "1.2.3.6", 7), ("d4", "iPad", "1.2.3.7", 8)])
+        self.assertTrue(c.disconnect("c3"), "one of them alone")
+        self.assertFalse(c.disconnect("zz"))
+        self.assertTrue(wait(lambda: '{"do": "disconnect", "id": "c3"}' in self.server_log(), 5))
         self.assertTrue(c.disconnect_all())
         self.assertTrue(wait(lambda: '"disconnect_all"' in self.server_log(), 5))
         c.close()
-        self.assertEqual(c.state()["away"], 0)
+        self.assertEqual((c.state()["away"], c.state()["absent"]), (0, []))
+
+    def test_what_the_server_says_about_who_comes(self):
+        c = self.on("told")
+        self.assertTrue(wait(lambda: len(self.came) == 2, 5), "each arrival is passed on")
+        self.assertEqual(c.state()["guard"], {"unread": True, "outside": "203.0.113.9"})
+        self.assertTrue(wait(lambda: "\"guard\" message couldn't be used" in self.server_log(), 5))
+        c.close()
+        self.assertIsNone(c.state()["guard"])
+
+    def test_before_the_first_time_it_asks_and_makes_no_code(self):
+        c = self.control(agreed=False)
+        self.assertFalse(c.agree(), "nobody has asked anything")
+        for _ in range(2):
+            self.assertFalse(c.turn_on())
+            self.assertEqual((c.status, c.state()["ask"], c.state()["codes"], c.pids()), ("off", True, None, set()))
+        self.assertFalse((self.dir / "server.log").exists(), "no server was started")
+        self.assertTrue(c.decline())
+        self.assertFalse(c.state()["ask"] or c.agree())
+        self.assertFalse(c.turn_on(), "a no is no yes the next time")
+        with unittest.mock.patch.object(co.os, "replace", side_effect=PermissionError):
+            self.assertFalse(c.agree(), "an answer that can't be kept doesn't count")
+        self.assertEqual((c.status, c.state()["ask"]), ("off", True))
+        self.assertTrue(c.agree())
+        self.assertTrue(wait(lambda: c.status == "on", 20))
+        self.assertFalse(c.state()["ask"])
+        c.turn_off()
+        self.assertTrue(wait(lambda: c.status == "off", 6))
+        self.assertTrue(c.turn_on(), "asked once, not again")
+
+    def test_the_server_is_told_where_the_yes_is(self):
+        """It wants to see the yes itself, and nothing else of the window's goes on its command line."""
+        c = self.control()
+        c.command = None
+        with unittest.mock.patch.object(ct.ch, "python", lambda _folder: Path("py.exe")), \
+                unittest.mock.patch.object(ct.ch, "Child", side_effect=OSError) as start:
+            c.turn_on()
+            self.assertTrue(wait(lambda: c.status == "off", 10))
+        self.assertEqual(start.call_args[0][0], ["py.exe", str(self.dir / "server.py"), "--window", "--agreed", str(c.consent.path)])
+        self.assertIn("first question", ct.WHY["not_agreed"])
 
     def test_no_python_folder(self):
         c = self.control()
@@ -464,11 +525,11 @@ class Bridge(unittest.TestCase):
 
     def test_what_decides_keeps_its_order(self):
         order = object.__new__(tw.Window).in_order
-        self.assertEqual({n for n in dir(tw.Api) if not n.startswith("_") and order(n, [])}, {"turn_on", "turn_off", "copy"})
+        self.assertEqual({n for n in dir(tw.Api) if not n.startswith("_") and order(n, [])}, {"turn_on", "turn_off", "copy", "agree", "decline"})
 
     def test_every_action_exists(self):
         api = {n for n in dir(tw.Api) if not n.startswith("_")}
-        self.assertEqual(api, {"state", "turn_on", "turn_off", "disconnect", "disconnect_all", "copy", "quit",
+        self.assertEqual(api, {"state", "turn_on", "turn_off", "disconnect", "disconnect_all", "copy", "quit", "agree", "decline", "open_folder",
                                "win_state", "win_frame", "win_theme", "win_motion", "win_min", "win_zoom", "win_fullscreen",
                                "win_close", "win_drag"})
 
@@ -508,6 +569,44 @@ class Kit(unittest.TestCase):
                            capture_output=True, text=True, stdin=subprocess.DEVNULL, creationflags=HIDDEN)
         self.assertIn('class="wlogo"', r.stdout)
         self.assertIn(f'<span class="wtitle">{r.stdout.strip()}</span>', (tw.PAGE / "index.html").read_text(encoding="utf-8"))
+
+
+class Silent(Temp):
+    """No check is ever heard."""
+
+    def flags(self, silent, **more):
+        """What a window would start its program with. It is not started."""
+        args = []
+
+        def stop(a, **_more):
+            args.extend(a)
+            raise InterruptedError
+        with unittest.mock.patch.dict(os.environ), unittest.mock.patch.object(subprocess, "Popen", stop), \
+                unittest.mock.patch.object(shellwin, "runtime", lambda test=False: self.dir / "none.exe"):
+            os.environ.pop("TESTS_SILENT", None)
+            if silent:
+                os.environ["TESTS_SILENT"] = "1"
+            me = tw.Window(self.dir, **more)
+            with self.assertRaises(InterruptedError):
+                shellwin.Shell(log=me.log).open({"hidden": me.hidden}, self.dir / ".window", me.app_id)
+        return args[1:]
+
+    def test_the_window_program_of_a_check_is_mute(self):
+        'Details left out.'
+        folder = f"--user-data-dir={(self.dir / '.window').resolve()}"
+        self.assertEqual(self.flags(False), [folder, f"--shell-name={tw.APP_ID}"])
+        self.assertEqual(self.flags(False, hidden=True)[2:], ["--mute-audio"])
+        self.assertEqual(self.flags(True)[2:], ["--mute-audio"])
+
+    def test_every_browser_of_a_check_is_mute(self):
+        kit = Path("D:/claude/claude app/kit/check/cdp.mjs")
+        starts = 0
+        for f in (*sorted((STAGING / "tests").glob("*.mjs")), *sorted((STAGING / "tools").glob("*.mjs")), kit):
+            for line in f.read_text(encoding="utf-8").splitlines():
+                if "spawn(" in line:
+                    starts += 1
+                    self.assertIn("'--mute-audio'", line, f.name)
+        self.assertEqual(starts, 2, "a browser is started in a way this test doesn't know")
 
 
 class Look(Temp):
@@ -721,6 +820,9 @@ class Beside(Temp):
         self.assertEqual(ids(), ["state", "qr", "off"])
         self.state(away=1)
         self.assertEqual(ids(), ["state", "qr", "off", "all"])
+        self.assertEqual(self.me.tray_menu()[-1]["text"], "Disconnect all, also those away")
+        self.state(phones=[self.phone])
+        self.assertEqual(self.me.tray_menu()[-1]["text"], "Disconnect all")
 
     def test_clicks(self):
         c = self.me.control
@@ -731,6 +833,35 @@ class Beside(Temp):
             self.did.clear()
             self.me.tray_click(item)
             self.assertEqual(self.did, want, item)
+
+    def test_the_question_waits_in_the_window(self):
+        """Turned on from the icon, or by Windows, before anybody has answered: nothing starts, and the icon says why."""
+        self.assertEqual(self.me.control.consent.folders, ())
+        for item in ("on", "qr"):
+            self.did.clear()
+            self.me.tray_click(item)
+            self.assertEqual(self.did[0], "forward")
+            self.assertEqual((self.me.control.status, self.me.control.ask), ("off", True))
+        self.assertEqual(tw.icon_text(self.me.control.state()), "Tether is off until you have answered a question. Click to see it.")
+        self.did.clear()
+        self.me.started_quietly()
+        self.assertEqual((self.me.control.status, self.me.told, self.did), ("off", [], []))
+
+    def test_windows_messages(self):
+        """Each phone that comes, and the start with Windows; not a start by hand."""
+        c = self.me.control
+        c.arrived()
+        self.assertEqual(self.me.told, ["A phone is connected to this PC."])
+        c.turn_on = lambda: self.state("on") and True
+        self.me.started_quietly()
+        self.assertEqual(self.me.told[1:], ["Tether is on. Phones with your code can see and control this PC."])
+        self.me.tray_click("on")
+        self.assertEqual(len(self.me.told), 2)
+        shown = []
+        self.me.hidden, self.me.messages.show = False, shown.append
+        c.arrived()
+        self.assertEqual(shown, [msg.CONNECTED], "the real window hands it to Windows")
+        self.assertEqual(self.me.messages.click.__func__, tw.Window.forward, "a click on it brings the window")
 
     def test_quit_asks_nothing_and_leaves_no_server(self):
         self.state(phones=[self.phone])
