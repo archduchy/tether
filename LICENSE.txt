@@ -1,0 +1,82 @@
+TETHER LICENCE
+Proprietary freeware licence (end-user licence agreement)
+Version 1.1, January 1, 2027
+
+Copyright (c) 2026-2027 archduchy. All rights reserved.
+
+In short: you may use the app for free. You may not change it, share it, or use its code, unless archduchy has given you
+permission directly. There is no warranty: see sections 6 and 7.
+
+"The app" means Tether, with its program files, source code, design, texts, icons and logos.
+
+This licence is archduchy's permission to use the app. You agree to it when you are asked and say yes, for example
+during setup. Installing, updating or using the app alone doesn't count as a yes. If you are asked and don't agree,
+don't install this version. If nobody asked you, for example because the app updated itself, you may still use it the
+way section 1 says and within the limits of this licence. Beyond that you have no right to the app, except what the law
+itself gives you. Your yes also counts for later versions of the app that come with the same version of this licence.
+
+1. WHAT YOU MAY DO
+   - Download the app from archduchy's own GitHub pages, install it the way those pages describe, and use it free of
+     charge on devices you own or are allowed to use, also on a server you rent.
+   - Keep a backup copy for yourself.
+   - Do what you like with the things you make in the app. archduchy makes no claim on them. Samples, models and
+     icons that come with the app may stay in them as part of your work, but you may not take them out to pass them on.
+     Material by other people that you put into them stays under their terms.
+
+2. WHAT YOU MAY NOT DO WITHOUT PERMISSION
+   - Change the app or its code, or make another version of it. Building it or setting it up for yourself the way
+     archduchy's pages describe is not a change, and gives no right to pass the result on.
+   - Share the app: no passing on, uploading, publishing, selling, renting or lending of it, whole or in part, changed
+     or unchanged. You may share a link to archduchy's own pages.
+   - Use the code, design, icons or logos in anything else, or copy them for another project. That includes giving
+     them to an AI to make another app from them. All rights to text and data mining are reserved.
+   - Take the program apart to get at its code, except where the law gives you that right.
+   - Remove or change this licence or the notices about who made what.
+
+3. PERMISSION
+   Only archduchy can give permission: directly to you, in writing, and before you do it. A message from the GitHub
+   account "archduchy" counts only if it names the app, says what you may do, and says "archduchy gives permission". It
+   covers only that and only you. A reaction, a general answer or no answer means no.
+
+4. THE CODE ON GITHUB
+   The code can be read on GitHub. That doesn't make it open source. GitHub's own terms give GitHub and its users some
+   rights in a public repository, such as viewing it and forking it on GitHub. This licence gives no right beyond that.
+
+5. PARTS MADE BY OTHERS
+   The app contains parts made by other people. They are named in THIRD-PARTY-NOTICES.md or in files beside them.
+   Those parts stay under their own licences. Nothing here takes away a right that those licences give you.
+   Where a part is under the GNU Lesser General Public License (FFmpeg, for example), you may change that part and the
+   program file it works in for your own use, put your copy in place of ours, and take them apart as far as you need to
+   find faults in your change. Section 2 doesn't forbid that.
+   Files from Microsoft that come with the app may be used only as part of it and only as Microsoft's terms for them
+   allow. Microsoft gives you no warranty for them.
+
+6. NO WARRANTY
+   THE APP IS FREE AND COMES "AS IS", WITHOUT ANY WARRANTY, EXPRESS OR IMPLIED. THERE IS NO WARRANTY OF MERCHANTABILITY,
+   OF FITNESS FOR A PARTICULAR PURPOSE, OR THAT THE APP IS FREE OF FAULTS OR OF OTHER PEOPLE'S RIGHTS. THE MAKERS OF
+   THE PARTS IN THE APP GIVE NO WARRANTY EITHER. KEEP BACKUPS OF YOUR WORK.
+   Sections 6 and 7 are also a notice to everybody who uses the app without having accepted this licence.
+
+7. LIABILITY
+   THIS LICENCE DOES NOT LIMIT LIABILITY FOR:
+   - harm caused on purpose, by fraud or by gross negligence,
+   - injury to life, body or health,
+   - faults that archduchy knew of and hid on purpose,
+   - a guarantee that archduchy has given you in writing and has called a guarantee,
+   - claims under product liability law,
+   - anything else for which the law lets nobody limit liability.
+   THIS LIST CREATES NO LIABILITY. IT ONLY SAYS WHAT THE NEXT SENTENCE DOESN'T TOUCH.
+   FOR EVERYTHING ELSE, NEITHER ARCHDUCHY NOR THE MAKERS OF THE PARTS IN THE APP ARE LIABLE FOR DAMAGE THAT COMES FROM
+   USING THE APP OR FROM NOT BEING ABLE TO USE IT, EVEN IF THEIR NEGLIGENCE CAUSED IT. THAT INCLUDES LOST OR CHANGED
+   FILES, LOST WORK, LOST PROFIT, DAMAGE TO A DEVICE, AND UNWANTED ACCESS TO A DEVICE OR ACCOUNT.
+   Descriptions, help texts and READMEs say how the app is meant to work. They are not guarantees.
+   Sections 6 and 7 don't take away rights that consumer law gives you and that no contract can remove.
+
+8. VERSIONS
+   Each version of the app comes under the licence that is delivered with it. Copies that were published
+   earlier without a licence file don't come under this licence, and it gives no rights to them.
+
+9. END
+   If you break this licence, your right to use the app ends, and you have to delete your copies of it. The things you
+   made with it stay yours.
+   If one part of this licence doesn't hold under the law where you live, the rest still does.

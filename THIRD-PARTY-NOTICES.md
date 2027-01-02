@@ -1,6 +1,6 @@
 # Parts made by others
 
-Everything else in this repository belongs to its owner. No licence is given for it.
+Everything else in this repository is under LICENSE.txt.
 
 ## Icons: Lucide, partly from Feather
 
