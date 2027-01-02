@@ -538,6 +538,34 @@ test('32: in Tap mode two fingers scroll what is under them; not in Trackpad mod
 });
 
 // ------------------------------------------------------------ 109, 79: the zoomed view
+test('the PC hears how wide its screen is shown: upright, zoomed and turned', async () => {
+  const app = await launch(), seen = () => app.sent('seen').map(m => m.w), wide = () => Math.ceil(app.get('geom().pw') * 3);
+  assert.deepEqual(seen(), [1170], 'said once, at the start');
+  await app.run(400); assert.equal(seen().length, 1);
+  await zoomIn(app, 1.4, -1); await app.run(300); assert.equal(seen().at(-1), wide()); assert.ok(wide() > 1170);
+  const n = seen().length; await app.turn(844, 390); await app.run(600);
+  assert.ok(seen().length > n, 'turned: said again'); assert.equal(seen().at(-1), wide()); assert.ok(wide() > 1280, 'on its side the screen is shown wider');
+});
+test('zooming out upright: the PC hears the narrow width before it is asked for the whole screen, and never a zoomed one', async () => {
+  const app = await launch(), told = n => app.sent().filter(m => m.t === 'seen' || m.t === 'view').slice(n);
+  const near = m => m.t === 'view' && m.w < 1;
+  await zoomIn(app, 3, -1);
+  assert.deepEqual(told(0).filter(m => m.t === 'seen').map(m => m.w), [1170], 'zoomed in close the picture is as wide as it gets, whatever is said: nothing new');
+  assert.ok(near(told(0).at(-1)));
+  for (const way of ['fit', 'pinch']) {
+    const n = told(0).length;
+    if (way === 'fit') app.$('#fitBtn').click();
+    else for (const z of [2.6, 2, 1.5, 1.2, 1]) { app.get(`zoom = ${z}; refresh()`); await app.run(30); }
+    await app.run(400);
+    const now = told(n);
+    assert.ok(now.some(m => m.t === 'view' && m.w === 1), way);
+    assert.ok(now.every(m => m.t !== 'seen' || m.w <= 1170), `${way}: ${JSON.stringify(now)}`);
+    await zoomIn(app, 3, -1);
+  }
+  await zoomIn(app, 1.5, -1);
+  const last = told(0);
+  assert.ok(last.findLast(m => m.t === 'seen').w > 1280, 'a little zoomed in the whole screen is shown wider');
+});
 test('109: moving around zoomed in moves the sharp part along instead of asking for the whole screen', async () => {
   const app = await launch();
   await zoomIn(app, 4, -1);

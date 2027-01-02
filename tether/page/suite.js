@@ -302,9 +302,10 @@ window.Suite = (() => {
 
   // ---- the look: kept by the app's Python side, which also puts the classes into the page before it is first drawn
   const theme = () => (root.classList.contains('light') ? 'light' : 'dark');
-  const keepSet = async (n, ...a) => { const r = await call(n, ...a); if (r && r.ok === false) toast('This setting couldn\u2019t be saved. It counts until you close the window.', { kind: 'error' }); return r; };
+  const LOOKS = ['win_theme', 'win_motion']; // the page itself has them already, whatever the answer is
+  const keepSet = async (n, ...a) => { const r = await call(n, ...a); if (!r || r.ok === false) toast(r || LOOKS.includes(n) ? 'This setting couldn\u2019t be saved. It counts until you close the window.' : 'This setting couldn\u2019t be changed.', { kind: 'error' }); return r; };
   function setTheme(t) { root.classList.remove('dark', 'light'); root.classList.add(t); keepSet('win_theme', t); }
-  async function setMotion(less) { root.classList.toggle('oa-reduced', less); const r = await keepSet('win_motion', less); if (!r || r.ok !== false) toast(less ? 'Less motion' : 'Full motion', { kind: 'ok' }); }
+  async function setMotion(less) { root.classList.toggle('oa-reduced', less); const r = await keepSet('win_motion', less); if (r && r.ok !== false) toast(less ? 'Less motion' : 'Full motion', { kind: 'ok' }); }
 
   // ---- Settings: a view of its own behind the gear. An app adds cards: Suite.init({cards: [() => Suite.card('Title', rows)]})
   function row(label, ctl, hint) {
@@ -353,8 +354,10 @@ window.Suite = (() => {
     } while (performance.now() < end);
   }
   const later = () => { frame(); setTimeout(frame, 90); }; // a switch that keeps the size sends no resize
-  const fullscreen = async () => { await call('win_fullscreen'); later(); };
-  const zoom = async () => { await call('win_zoom'); later(); };
+  // off: the window was minimized or closing, so there was nothing to switch
+  const turned = async (n, text) => { const r = await call(n); later(); if (!r || (r.ok === false && !r.off)) toast(text, { kind: 'error' }); };
+  const fullscreen = () => turned('win_fullscreen', body.classList.contains('fs') ? 'Couldn\u2019t leave full screen' : 'Couldn\u2019t switch to full screen');
+  const zoom = () => turned('win_zoom', 'Couldn\u2019t change the window\u2019s size');
   async function shut() { // the app's last save and what the page remembers, 3 s and 1 s at most; then it closes, saved or not
     const late = {}, within = (p, s) => Promise.race([p, wait(s * 1000).then(() => late)]); let bad = false;
     const lost = (what, why) => { bad = true; warn(what, why); };
@@ -491,8 +494,8 @@ window.Suite = (() => {
   // text size
   let sizeToast = null, sizeText = null;
   function size(p) {
-    p = Math.max(80, Math.min(150, p)); const same = p === P.size; P.size = p; if (sizeText) sizeText.textContent = p + ' %';
-    if (sizeToast) sizeToast.el.remove(); said = ''; sizeToast = toast(`Text size ${p} %`, { ms: 1600 }); if (!same) keepSet('win_size', p);
+    p = Math.max(80, Math.min(150, p)); const was = P.size, same = p === was; P.size = p; if (sizeText) sizeText.textContent = p + ' %';
+    if (sizeToast) sizeToast.el.remove(); said = ''; sizeToast = toast(`Text size ${p} %`, { ms: 1600 }); if (!same) keepSet('win_size', p).then((r) => { if (!r && P.size === p) { P.size = was; if (sizeText) sizeText.textContent = was + ' %'; } });
   }
   const sizeRow = () => {
     sizeText = el('span', 'mute', P.size + ' %'); const b = (t, d, l) => { const x = btn(t, 'small', () => size(d ? P.size + d : 100)); x.title = l; x.setAttribute('aria-label', l); return x; };
@@ -538,9 +541,9 @@ window.Suite = (() => {
   function partCards() {
     if (!P) return [];
     const make = () => {
-      const rows = [], flip = (n, f) => async (on) => { const r = await keepSet(n, on); if (f) f(r, on); };
+      const rows = [], flip = (n, f) => async (on) => { const r = await keepSet(n, on); if (!r) again(); else if (f) f(r, on); };
       if (P.stay !== undefined) rows.push(row('Stay beside the clock when closed', toggle(P.stay, flip('win_stay', (r, on) => { P.stay = on; }), 'Stay beside the clock when closed'), 'The X only puts the window away. Off: the X ends the app.'));
-      if (P.startup) rows.push(row('Start with Windows', toggle(P.startup.on, flip('win_startup', (r) => { if (r) { P.startup = r; again(); } }), 'Start with Windows'), P.startup.blocked ? 'Windows has this switched off: Task Manager, Startup apps.' : 'Starts quietly: only the icon beside the clock.'));
+      if (P.startup) rows.push(row('Start with Windows', toggle(P.startup.on, flip('win_startup', (r, on) => { P.startup = r; again(); if (r.on !== on && !r.blocked) toast('Windows didn\u2019t take this change.', { kind: 'error' }); }), 'Start with Windows'), P.startup.blocked ? 'Windows has this switched off: Task Manager, Startup apps.' : 'Starts quietly: only the icon beside the clock.'));
       if (P.hotkey) {
         const b = btn(shown(P.hotkey.key || P.hotkey.usual), 'small', async () => { const k = await newKey(); if (k) { P.hotkey = { ...P.hotkey, key: k, free: true }; again(); } }); b.title = 'Change the keys';
         rows.push(row('Show and hide from anywhere', [b, toggle(!!P.hotkey.key, async (on) => { const k = on ? P.hotkey.usual : '', r = await call('win_hotkey', k); if (r && r.ok) P.hotkey = { ...P.hotkey, key: k, free: true }; else toast(r && r.why === 'taken' ? 'Another program uses these keys.' : 'These keys couldn\u2019t be changed.', { kind: 'warn' }); again(); }, 'Show and hide from anywhere')], P.hotkey.key && !P.hotkey.free ? 'Another program uses these keys. Choose others.' : 'Works in every program, except while one fills the screen.'));

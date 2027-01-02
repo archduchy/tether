@@ -364,6 +364,7 @@ function connect() {
     pend = []; sentView = FULL; rtt = null;   // a new connection starts from the whole screen and no unanswered moves
     send({ t: 'codec', v: h264 ? 'h264' : 'jpeg' });
     send({ t: 'quality', v: load('quality') || 'auto' });
+    sentSeen = 0; sendSeen();
     send({ t: 'fps', v: Number(load('fps')) || 60 });
     if (document.hidden) raw({ t: 'pause', on: true });
     ping(); viewChanged();
@@ -1029,6 +1030,15 @@ function sendView(v) {
   sentView = v; viewSentAt = performance.now();
   raw({ t: 'view', x: +v.x.toFixed(4), y: +v.y.toFixed(4), w: +v.w.toFixed(4), h: +v.h.toFixed(4) });
 }
+// How many of the phone's own pixels wide the whole PC screen is here. Upright that is far fewer than the picture could
+// have, and the PC then sends a narrower one. It counts only while the whole screen is asked for, so it is said before
+// that and not while a part is: each other width takes the PC a new encoder. by: how far to count the zoom out of it.
+let sentSeen = 0;
+function sendSeen(by = 1) {
+  const w = Math.max(1, Math.ceil(geom().pw / by * (window.devicePixelRatio || 1) - 0.01));
+  if (typing && w < sentSeen) return;   // only the keyboard makes it smaller, and not for long
+  if (w !== sentSeen) { sentSeen = w; raw({ t: 'seen', w }); }
+}
 function viewChanged() {
   if (!online()) return;
   clearTimeout(viewTimer);
@@ -1044,9 +1054,9 @@ function viewChanged() {
       if (wait <= 0) sendView(part); else viewTimer = setTimeout(() => sendView(part), wait);
       return;
     }
-    if (v.x0 < o.x - e || v.y0 < o.y - e || v.x1 > o.x + o.w + e || v.y1 > o.y + o.h + e) sendView(FULL);
+    if (v.x0 < o.x - e || v.y0 < o.y - e || v.x1 > o.x + o.w + e || v.y1 > o.y + o.h + e) { sendSeen(zoom); sendView(FULL); }   // on the way out; where it ends is said below
   }
-  viewTimer = setTimeout(() => sendView(wantedView()), 160);
+  viewTimer = setTimeout(() => { const now = wantedView(); if (now === FULL) sendSeen(); sendView(now); }, 160);
 }
 
 // ------------------------------------------------------------ touch gestures

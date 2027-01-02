@@ -308,7 +308,11 @@ test('app.css: text can be read in both themes and all accents', () => {
   for (const [name, c] of [['dark', dark], ['light', { ...dark, ...light }]]) for (const bg of ['--card', '--canvas', '--bar'])
     for (const fg of ['--ink', '--ink2', '--mute', '--badfg', '--warnfg', '--okfg']) assert.ok(ratio(c[fg], c[bg]) >= 4.5, `${name} ${fg} on ${bg}: ${ratio(c[fg], c[bg]).toFixed(2)}`);
   for (const [name, c] of [['dark', dark['--btn']], ['light', light['--btn']]]) assert.ok(ratio('#ffffff', c) >= 4.5, `white on the button, ${name} ${c}: ${ratio('#ffffff', c).toFixed(2)}`);
-  for (const m of t.matchAll(/\[data-accent="(\w+)"\]\s*\{\s*--blue:(#\w+)/g)) assert.ok(ratio('#ffffff', m[2]) >= 4.5, `white on ${m[1]} ${m[2]}: ${ratio('#ffffff', m[2]).toFixed(2)}`);
+  // the button has the accent's own colour, or the one a rule after it names for the dark theme
+  const own = Object.fromEntries([...t.matchAll(/:root\[data-accent="(\w+)"\]:not\(\.light\)\s*\{\s*--btn:(#\w+)/g)].map(m => [m[1], m[2]])), seen = new Set();
+  for (const m of t.matchAll(/(:is\(\.light, \.light \*\))?\[data-accent="(\w+)"\]\s*\{\s*--blue:(#\w+)/g)) { const c = !m[1] && own[m[2]] || m[3]; seen.add(m[2] + (m[1] ? ' light' : ' dark')); assert.ok(ratio('#ffffff', c) >= 4.5, `white on ${m[2]} ${c}: ${ratio('#ffffff', c).toFixed(2)}`); }
+  assert.equal(seen.size, 10); assert.match(t, /:root\[data-accent\] \{ --btn:var\(--blue\)/);
+  for (const f of ['app.css', 'taste.css']) for (const m of read(f).matchAll(/\{[^{}]*color:#fff[^{}]*\}/g)) assert.doesNotMatch(m[0], /background(-color)?:var\(--blue\)/, f + ': white text lies on --btn, not on --blue');
 });
 test('the look is set in the head, as app.js sets it', () => {
   assert.ok(/<script src="look\.js"><\/script>[\s\S]*<\/head>/.test(read('index.html')));

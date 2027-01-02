@@ -182,6 +182,8 @@
   // ------------------------------------------------------------ Send: photos and files
   // XMLHttpRequest, because fetch can't say how far an upload is. One after another; they go on when the sheet closes.
   const MAX_FILE = 2 * 1024 ** 3, STALL_MS = 60000, BUSY_MS = 2000, BUSY_MAX = 60;
+  const UNMARKED = 'That drive cannot hold the “from the internet” mark, so Windows will not warn before opening it';
+  const LEFT = 'A piece of it is still on the PC; the next file you send clears it';
   let ups = [], batch = [], going = null, pumpTimer = null;
   const amount = n => n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : n < 1e9 ? (n / 1e6).toFixed(1) + ' MB' : (n / 1e9).toFixed(2) + ' GB';
   function headerName(s) {   // headers carry plain ASCII only. Half an emoji would make encodeURIComponent throw
@@ -209,7 +211,7 @@
   function drawUp(u) {
     const done = u.state === 'done', part = done ? 1 : u.file.size ? Math.min(1, u.sent / u.file.size) : 0;
     u.small.textContent = u.state === 'wait' ? 'Waiting' : u.state === 'go' ? `${amount(u.sent)} of ${amount(u.file.size)}`
-      : done ? `On the PC, ${amount(u.file.size)}` : u.state === 'stopped' ? 'Stopped' : words({ code: u.why });
+      : done ? `On the PC, ${amount(u.file.size)}` + (u.odd ? `. ${UNMARKED}` : '') : u.state === 'stopped' ? 'Stopped' : words({ code: u.why }) + (u.odd ? `. ${LEFT}` : '');
     u.small.className = u.state === 'bad' ? 'bad' : done ? 'good' : '';
     u.bar.style.transform = `scaleX(${part.toFixed(3)})`;
     u.track.setAttribute('aria-valuenow', Math.round(part * 100));
@@ -232,7 +234,7 @@
     if (u.state === 'go') { u.state = 'stopped'; u.x.abort(); return; }   // onabort goes on with the next one
     if (u.state === 'wait') { u.state = 'stopped'; drawUp(u); return pump(); }
     if (u.why === 'too_big') { u.li.remove(); ups = ups.filter(x => x !== u); return; }
-    Object.assign(u, { state: 'wait', why: '', sent: 0, tries: 0 });
+    Object.assign(u, { state: 'wait', why: '', sent: 0, tries: 0, odd: false });
     if (!batch.includes(u)) batch.push(u);
     drawUp(u); pump();
   }
@@ -265,7 +267,7 @@
     x.upload.onprogress = e => { u.sent = e.loaded; alive(); drawUp(u); };
     x.onload = () => {
       let code = 'failed';
-      try { code = JSON.parse(x.responseText).error || code; } catch (e) { console.warn('upload answer:', e); }
+      try { const got = JSON.parse(x.responseText); code = got.error || code; u.odd = !!(got.unmarked || got.left); } catch (e) { console.warn('upload answer:', e); }
       if (x.status === 200) end('done'); else end('bad', code);
     };
     x.onerror = () => end('bad', 'cut_off');
@@ -278,6 +280,7 @@
     batch = []; drawTotal();
     if (!all.length) return;
     if (bad) notify(all.length === 1 ? `${all[0].file.name}: ${words({ code: all[0].why })}` : `${bad} of ${all.length} files did not arrive. See Send.`, 'error');
+    else if (good.some(u => u.odd)) notify(all.length === 1 ? `${all[0].file.name} is on the PC. ${UNMARKED}` : `${all.length} files are on the PC, some without the “from the internet” mark. See Send.`, 'warn');
     else notify(all.length === 1 ? `${all[0].file.name} is on the PC` : `${all.length} files are on the PC`, 'ok');
   }
   function stopUploads(forGood) {   // signed out. They can be sent again after the next sign-in, unless it was on purpose
@@ -400,6 +403,7 @@
     up: 'Up', down: 'Down', left: 'Left', right: 'Right', printscreen: 'Print Screen', menu: 'Menu key' };
   for (const c of 'abcdefghijklmnopqrstuvwxyz0123456789') OWN[c] = c.toUpperCase();
   for (let i = 1; i <= 12; i++) OWN['f' + i] = 'F' + i;
+  for (const c of "/-=[];',.\\`") OWN[c] = c;   // the PC finds these in its own keyboard layout
   const said = keys => keys.split('+').map(k => MODS.includes(k) ? k[0].toUpperCase() + k.slice(1) : OWN[k]).join('+');
   function goodKeys(v) {   // in the order of MODS, each once, then one key
     const all = typeof v === 'string' ? v.split('+') : [], key = all.pop();

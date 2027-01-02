@@ -51,6 +51,11 @@ for _n, _a, _r in (
         ("AssignProcessToJobObject", [W.HANDLE, W.HANDLE], W.BOOL)):
     _f = getattr(_k, _n)
     _f.argtypes, _f.restype = _a, _r
+_adv = ctypes.WinDLL("advapi32", use_last_error=True)
+_adv.GetNamedSecurityInfoW.argtypes = [W.LPCWSTR, ctypes.c_int, W.DWORD] + [ctypes.POINTER(ctypes.c_void_p)] * 5
+_adv.GetNamedSecurityInfoW.restype = W.DWORD
+_adv.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+_k.LocalFree.argtypes = [ctypes.c_void_p]
 _u = ctypes.WinDLL("user32")
 _u.GetWindowThreadProcessId.argtypes, _u.GetWindowThreadProcessId.restype = [W.HWND, ctypes.POINTER(W.DWORD)], W.DWORD
 
@@ -93,6 +98,35 @@ class _Job:
             _k.CloseHandle(h)
 
 
+def _owner(path: Path) -> str:
+    "The account a file or folder belongs to, as Windows' own number for it (SID)."
+    sid, held, text = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+    code = _adv.GetNamedSecurityInfoW(str(path), 1, 1, ctypes.byref(sid), None, None, None, ctypes.byref(held))
+    if code:
+        raise OSError(None, "owner", None, code)
+    try:
+        if not sid or not _adv.ConvertSidToStringSidW(sid, ctypes.byref(text)):
+            return ""
+        try:
+            return ctypes.wstring_at(text)
+        finally:
+            _k.LocalFree(text)
+    finally:
+        _k.LocalFree(held)
+
+
+# Windows itself, its administrators and its installer: who can act as one of them needs no trick
+WINDOWS = ("S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")
+
+
+def _ours(place: Path) -> bool:
+    """Any account may make folders at the root of a drive. So the program found there must belong to whoever owns this app's
+    own files, or to Windows: each folder down to it, and what it starts with."""
+    app = place / "resources" / "app"
+    mine = {_owner(Path(__file__).resolve()), *WINDOWS}
+    return all(_owner(p) in mine for p in (place.parent.parent, place.parent, place, place / "electron.exe", app.parent, app, *app.iterdir()))
+
+
 def runtime(test: bool = False) -> Path:
     """The one shared copy of the window program on this PC. OVERARCH_SHELL names another one, for checks only."""
     here = Path(__file__).resolve()
@@ -100,6 +134,8 @@ def runtime(test: bool = False) -> Path:
     for p in places:
         exe = Path(p) / "electron.exe" if p else None
         if exe and exe.is_file():
+            if p == places[-1] and not _ours(p):
+                raise ShellError(f"The window program at {exe} belongs to another account of this PC and was not started.")
             return exe
     raise ShellError("The shared window program is missing (overarch\\shell\\runtime\\electron.exe).")
 

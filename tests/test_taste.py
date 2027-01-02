@@ -8,9 +8,11 @@ import _winapi
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -443,12 +445,21 @@ class NoStoreYet(Taste):
 
 
 class TheRealPlace(unittest.TestCase):
-    def test_the_fixed_place_and_the_one_way_to_change_it(self):
+    def test_beside_tethers_own_folder_and_the_one_way_to_change_it(self):
         env = {k: v for k, v in os.environ.items() if k != "PHONEREMOTE_TEST_OVERARCH"}
-        for more, want in (({}, r"D:\claude\overarch"), ({"PHONEREMOTE_TEST_OVERARCH": r"C:\nowhere"}, r"C:\nowhere")):
-            got = subprocess.run([sys.executable, "-B", "-c", "import taste; print(taste.OVERARCH)"], cwd=Path(T.__file__).parent,
-                                 env={**env, **more}, capture_output=True, text=True, timeout=30)
-            self.assertEqual(got.stdout.strip(), want, got.stderr)
+        here = Path(T.__file__).resolve().parent
+        say = "import runpy, sys; print(runpy.run_path(sys.argv[1])['OVERARCH'])"
+        with tempfile.TemporaryDirectory() as temp:
+            tether = Path(temp).resolve() / "Apps" / "Tether"
+            tether.mkdir(parents=True)
+            shutil.copyfile(here / "taste.py", tether / "taste.py")
+            for more, want in (({}, tether.parent / "Overarch"), ({"PHONEREMOTE_TEST_OVERARCH": r"C:\nowhere"}, r"C:\nowhere")):
+                got = subprocess.run([sys.executable, "-B", "-c", "import sys; sys.path.insert(0, sys.argv[2]); " + say, str(tether / "taste.py"), str(here)],
+                                     env={**env, **more}, capture_output=True, text=True, timeout=30)
+                self.assertEqual(os.path.normcase(got.stdout.strip()), os.path.normcase(want), got.stderr)
+        at = eval(re.search(r"(?m)^OVERARCH = (.+)$", (here / "taste.py").read_text("utf-8"))[1],
+                  {"os": mock.Mock(environ={}), "Path": Path, "__file__": r"D:\claude\PhoneRemote\taste.py"})
+        self.assertEqual(os.path.normcase(at), os.path.normcase(r"D:\claude\overarch"))
         from tether import child
         with mock.patch.dict(os.environ, {"PHONEREMOTE_TEST_OVERARCH": "x"}):
             self.assertNotIn("PHONEREMOTE_TEST_OVERARCH", child.environment())

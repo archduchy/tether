@@ -282,6 +282,9 @@ def _api():
         (d, "DwmUpdateThumbnailProperties", [vp, ctypes.POINTER(TNP)], ctypes.c_long),
         (d, "DwmFlush", [], ctypes.c_long),
         (k, "GetCurrentThreadId", [], W.DWORD),
+        (k, "OpenThread", [W.DWORD, W.BOOL, W.DWORD], W.HANDLE),
+        (k, "WaitForSingleObject", [W.HANDLE, W.DWORD], W.DWORD),
+        (k, "CloseHandle", [W.HANDLE], W.BOOL),
         (k, "GetModuleHandleW", [W.LPCWSTR], vp),
     ]
     for lib, name, args, res in sigs:
@@ -438,6 +441,9 @@ class _Gone(RuntimeError):
     """The stage was taken down while the new picture was being made."""
 
 
+THREAD_LIMIT = 2.0  # seconds a helper window's thread gets to end when the app closes; an ordinary one takes a few milliseconds
+
+
 class Stage:
     """The stage thread: owns the stage window S, the two picture windows and their thumbnails, and runs the morph.
     on_end(seq): called on the stage thread when the hand-over picture covers the new rect at scale 1; the window posts to
@@ -464,6 +470,7 @@ class Stage:
         self.run: Run | None = None
         self.app = 0
         self.tid = 0
+        self.thread = None            # a handle to the thread, for close() alone
         self.ok = False
         self.error = ""
         self.S = self.P_old = self.P_new = 0
@@ -517,6 +524,7 @@ class Stage:
             return
         c = a.ctypes
         try:
+            self.thread = a.k.OpenThread(0x00100000, False, a.k.GetCurrentThreadId())  # SYNCHRONIZE
             self.tid = a.k.GetCurrentThreadId()
             hinst = a.k.GetModuleHandleW(None)
 
@@ -1120,10 +1128,19 @@ class Stage:
             return False
 
     def close(self) -> None:
-        """The app's window is going away: the stage goes first (never a picture left on screen), then its thread."""
+        """The app's window is going away: the stage goes first (never a picture left on screen), then its thread.
+        Returns when Windows has ended that thread: Python may shut down next, and a window that is still there then calls
+        code that was freed (the program ends with 0xC000041D). Python's own join returns a moment too early for that."""
         self.cancel("closed")
-        if self.tid:
-            _api().u.PostThreadMessageW(self.tid, 0x0012, 0, 0)
+        if not self.tid:
+            return
+        a = _api()
+        a.u.PostThreadMessageW(self.tid, 0x0012, 0, 0)
+        thread, self.thread = self.thread, None
+        if thread:
+            if a.k.GetCurrentThreadId() != self.tid and a.k.WaitForSingleObject(thread, int(THREAD_LIMIT * 1000)):
+                self._note("closing", f"its thread had not ended after {THREAD_LIMIT} s")
+            a.k.CloseHandle(thread)
 
 
 def enabled() -> bool:

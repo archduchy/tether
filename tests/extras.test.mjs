@@ -203,6 +203,15 @@ test('files: stop one, send it again, too large ones are not even tried', async 
   assert.equal(Xhr.all.length, 3); assert.equal(Xhr.all[2].body.name, 'a');
   Xhr.all[2].answer(200, {}); await app.run(10); assert.match(app.status, /a is on the PC/);
 });
+test('files: one without the "from the internet" mark, and a piece left behind, are said', async () => {
+  const app = await launch(); await app.press('#sendBtn'); await choose(app, ['a', 1000]);
+  Xhr.all[0].answer(200, { name: 'a', size: 1000, unmarked: true }); await app.run(10);
+  assert.match(app.status, /a is on the PC\. .*mark/); assert.match(app.$('#fileList small').textContent, /On the PC, 1 KB\. .*mark/);
+  await choose(app, ['b', 1000]); Xhr.all[1].answer(507, { error: 'disk_full', left: true }); await app.run(10);
+  assert.match(app.$('#fileList small').textContent, /disk is full\. A piece of it is still on the PC/);
+  await app.run(400); await app.press('#fileList button'); await app.run(10); Xhr.all[2].answer(200, {}); await app.run(10);
+  assert.equal(app.$('#fileList small').textContent, 'On the PC, 1 KB');
+});
 test('files: a double tap on Stop stops, and does not send it again', async () => {
   const app = await launch(); await app.press('#sendBtn'); await choose(app, ['a', 1000]);
   const b = app.$('#fileList button');
@@ -376,6 +385,12 @@ test('own shortcuts: choose keys, name it, press it, take it away; kept on the p
   rm().click(); rm().click(); assert.deepEqual(ownRow(app).map(o => o[1]), ['f5'], 'a second tap right after it does not take the next one too');
   await app.run(500); rm().click(); assert.deepEqual(ownRow(app), []); assert.equal(app.$('#ownHave').hidden, true); assert.equal(app.get("load('own')"), '[]');
 });
+test('own shortcuts: a sign key goes out as a combination, alone too, for the PC to find in its layout', async () => {
+  const app = await launch(); await app.press('#keysBtn');
+  await make(app, ['ctrl'], '/'); assert.match(app.$('#ownNote').textContent, /Presses Ctrl\+\/\./); await app.press('#ownAdd'); await app.run(500);
+  await app.press('#ownRow button'); assert.deepEqual([...app.sent('combo').at(-1).keys], ['ctrl', '/']);
+  const again = await launch({ storage: { own: '[{"name":"Zoom","keys":"ctrl+="},{"name":"Cut","keys":"["}]' } }); assert.deepEqual(ownRow(again).map(o => o[1]), ['ctrl+=', '[']);
+});
 test('own shortcuts: twelve at most, none twice, and not what Windows takes only from a real keyboard', async () => {
   const app = await launch(); await app.press('#keysBtn');
   for (let i = 1; i <= 12; i++) { await make(app, [], 'f' + i); await app.press('#ownAdd'); }
@@ -393,7 +408,8 @@ test('own shortcuts: only keys the PC knows; damaged or made-up entries in the s
   assert.equal(ownRow(await launch({ storage: { own: JSON.stringify(Array(40).fill(good)) } })).length, 12);
   const app = await launch(), keys = app.$('#ownKey').querySelectorAll('option').map(o => o.value).filter(Boolean);
   const server = fs.readFileSync(path.join(STATIC, '..', 'server.py'), 'utf8').match(/^VK = \{[\s\S]*?\}/m)[0];
-  for (const k of keys) assert.ok(/^([a-z0-9]|f\d+)$/.test(k) || server.includes(`"${k}"`), k);
+  for (const k of ['/', '-', '=', '[', ']']) assert.ok(keys.includes(k), k);
+  for (const k of keys) assert.ok(/^([a-z0-9]|f\d+|[-/=[\];',.\\`])$/.test(k) || server.includes(`"${k}"`), k);
 });
 test('own shortcuts are not there when the PC only lets the phone watch', async () => {
   const app = await launch({ meta: { pc: false, ro: true }, storage: { own: '[{"name":"A","keys":"a"}]' } }); assert.equal(app.$('#ownGroup').hidden, true);

@@ -609,6 +609,7 @@ class Upload(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name) / "PhoneRemote"
         self.free = 100 * GB
+        pc._LEFT.clear()  # another test's piece, in a folder that is gone
         patcher = mock.patch.object(pc.shutil, "disk_usage", lambda p: SimpleNamespace(free=self.free))
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -661,7 +662,7 @@ class Upload(unittest.IsolatedAsyncioTestCase):
 
         out = io.StringIO()
         with mock.patch.object(pc.kernel32, "GetVolumeInformationW", exfat), mock.patch.object(pc, "open", no_marks, create=True), redirect_stdout(out):
-            self.assertEqual(await self.save(b"x"), {"name": "a.txt", "size": 1})
+            self.assertEqual(await self.save(b"x"), {"name": "a.txt", "size": 1, "unmarked": True})
         self.assertFalse([p for p in opened if p.endswith(":Zone.Identifier")])
         self.assertIn("without Windows' \"from the internet\" mark", out.getvalue())
         self.assertNotIn("a.txt", out.getvalue())
@@ -688,6 +689,28 @@ class Upload(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.files()), 1)
         self.assertIn("a piece of a file that wasn't saved is still there (PermissionError)", out.getvalue())
         self.assertNotIn("a.txt", out.getvalue())
+
+    async def test_a_piece_that_stayed_is_told_and_goes_with_the_next_file(self):
+        with mock.patch.object(pc.Path, "unlink", side_effect=PermissionError(13, "in use")), \
+                mock.patch.object(pc.time, "sleep"), redirect_stdout(io.StringIO()), self.assertRaises(pc.PcError) as caught:
+            await self.save(b"abc", size=4)
+        self.assertTrue(caught.exception.left)
+        (self.folder / ("other.txt." + "0" * 16 + ".part")).write_bytes(b"")  # someone else's, and new: it stays
+        await self.save(b"x", name="b.txt")
+        self.assertEqual(self.files(), ["b.txt", "other.txt." + "0" * 16 + ".part"])
+        self.assertFalse(pc._LEFT)
+        with self.assertRaises(pc.PcError) as caught:
+            await self.save(b"abc", size=4)
+        self.assertFalse(caught.exception.left)
+
+    async def test_a_piece_that_fills_the_disk_makes_room_for_the_next_file(self):
+        piece = self.folder / ("big.bin." + "1" * 16 + ".part")
+        self.folder.mkdir(parents=True, exist_ok=True)
+        piece.write_bytes(b"x" * 9)
+        pc._LEFT.add(piece)
+        with mock.patch.object(pc.shutil, "disk_usage", lambda folder: mock.Mock(free=pc.UPLOAD_KEEP_FREE + (0 if piece.exists() else 100))):
+            await self.save(b"abc", size=3, name="b.txt")
+        self.assertEqual(self.files(), ["b.txt"])
 
     async def test_never_overwrites(self):
         names = [(await self.save(b"%d" % i, name=n))["name"] for i, n in enumerate(("a.txt", "A.txt", "a.txt"))]

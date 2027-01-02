@@ -32,6 +32,14 @@ const vvp = app => app.globals.visualViewport;
 async function keyboard(app, height, more = {}) { Object.assign(vvp(app), { height, ...more }); await app.fire(vvp(app), 'resize'); }
 const mac = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)', win = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140', android = 'Mozilla/5.0 (Linux; Android 16) Chrome/140';
 
+test('sideways, the phone keyboard asks for no narrower picture', async () => {
+  const app = await launch({ width: 844, height: 390 });
+  await app.run(400); const was = app.sent('seen').length, wide = app.get('geom().pw');
+  await app.press('#typeBtn'); await keyboard(app, 190); await app.run(400);
+  assert.ok(app.get('geom().pw') < wide, 'the screen is shown smaller above the keyboard');
+  assert.equal(app.sent('seen').length, was);
+});
+
 // ------------------------------------------------------------ 88, 39: armed keys with signs
 test('88, 39: an armed Ctrl goes with signs, not just with letters', async () => {
   const app = await typing();

@@ -953,6 +953,18 @@ def crop_box(W, H, view):
     return x0, y0, x0 + cw, y0 + ch
 
 
+def enough(level, seen, view):
+    """The preset whose picture is as wide as the phone can show: `level`, or a narrower one while the phone shows the
+    whole screen only `seen` of its own pixels wide, as an upright one does (a twentieth more is not seen, and the large
+    iPhones need that). Zoomed in, and for "max", which is picked by hand, it stays the preset's full width.
+    Only the presets' widths are used, so turning the phone takes no more kinds of encoder than choosing a quality."""
+    if level != "max" and seen and view[2] >= 0.999 and view[3] >= 0.999:
+        for name, (width, _, _) in QUALITY.items():
+            if seen <= width * 1.05 and width < QUALITY[level][0]:
+                return name
+    return level
+
+
 def _even(v):
     return max(int(v) // 2 * 2, 2)
 
@@ -1786,14 +1798,15 @@ def _number(v):
 
 class Picture:
     """One prepared picture on its way to the encoder."""
-    __slots__ = ("img", "head", "screen", "level", "gen", "video", "again")
+    __slots__ = ("img", "head", "screen", "level", "gen", "video", "mbit", "again")
 
-    def __init__(self, img, head, screen, level, gen, video):
+    def __init__(self, img, head, screen, level, gen, video, mbit):
         self.img, self.head, self.screen, self.level, self.gen, self.video = img, head, screen, level, gen, video
+        self.mbit = mbit    # what H.264 may take for it, in megabits a second
         self.again = False  # sent before; this time only to make it sharper
 
     def repeat(self):
-        copy = Picture(self.img, self.head, self.screen, self.level, self.gen, self.video)
+        copy = Picture(self.img, self.head, self.screen, self.level, self.gen, self.video, self.mbit)
         copy.again = True
         return copy
 
@@ -1821,6 +1834,7 @@ class Client:
         self.gen = 0  # bumped by every codec change: a picture from before it is dropped
         self.force = True
         self.view = FULL_VIEW  # the part of the screen the phone is zoomed in on
+        self.seen = 0  # how many of its own pixels wide the phone shows the whole screen (0: it has not said)
         self.screen = SCREENS[0]
         self.rect = self.screen.rect
         self.ready = asyncio.Event()    # the phone has said what it wants (or it is taking too long)
@@ -1929,18 +1943,19 @@ class Client:
         waited = False
         while True:
             screen, level, view, gen = self.screen, self.level, self.view, self.gen
+            size = enough(level, self.seen, view)
             video = self.wants_h264 and clock() >= self.h264_at  # part of the key: H.264 is tried again by itself
             frame, version, rect = screen.latest()
             found = clock()
-            key = (screen, version, level, rect["width"], rect["height"], view, video)
+            key = (screen, version, level, size, rect["width"], rect["height"], view, video)
             if force or key != last_key:
                 break
             if found + 0.003 > until or screen.cam is None:
                 return screen, rect, key, None, None
             time.sleep(0.002)
             waited = True
-        img, head = prepare(frame, QUALITY[level][0], view, video)
-        return screen, rect, key, Picture(img, head, screen, level, gen, video), found if waited else None
+        img, head = prepare(frame, QUALITY[size][0], view, video)
+        return screen, rect, key, Picture(img, head, screen, level, gen, video, QUALITY[size][2]), found if waited else None
 
     def encode(self, pic):
         """Runs on the phone's second worker: Picture -> ([(message, H.264 decoder config or None), ...], whether the
@@ -1948,7 +1963,7 @@ class Client:
         encoder was late with one. Every one this returns must be sent, in order, or be made up for with a key request:
         the ones after it build on it."""
         if pic.video and clock() >= self.h264_at:
-            want = (pic.img.shape[1], pic.img.shape[0], QUALITY[pic.level][2], self.fps)
+            want = (pic.img.shape[1], pic.img.shape[0], pic.mbit, self.fps)
             try:
                 if self.enc is None or self.enc.want != want:
                     kept = SHELF.take(want)  # first: the shelf has no room for both
@@ -2056,6 +2071,8 @@ class Client:
             w, h = min(max(w, 0.02), 1.0), min(max(h, 0.02), 1.0)
             x, y = min(max(x, 0.0), 1.0 - w), min(max(y, 0.0), 1.0 - h)
             self.view = (round(x, 4), round(y, 4), round(w, 4), round(h, 4))
+        elif t == "seen":
+            self.seen = min(max(int(_number(m["w"])), 1), 65535)
         elif t == "codec":
             self.wants_h264 = m.get("v") == "h264" and av is not None
             self.gen += 1
@@ -2281,7 +2298,7 @@ async def stream(ws, c):
                     sending.result()  # its failure ends the stream
                     sending = None
                 c.moved.clear()
-                if c.link.room(c.fps, QUALITY[c.level][2] if c.codec == "h264" else None, 1 if sending else 0):
+                if c.link.room(c.fps, QUALITY[enough(c.level, c.seen, c.view)][2] if c.codec == "h264" else None, 1 if sending else 0):
                     break
                 try:
                     await asyncio.wait_for(c.moved.wait(), PROBE_WAIT if c.link.probes else None)
@@ -2302,8 +2319,11 @@ async def stream(ws, c):
             turn = 1 / c.fps
             next_tick = max(next_tick + turn, clock() - turn)
             if c.quality == "auto":
-                level = c.auto.step(c.level)
-                if level != c.level:
+                # From the preset whose size goes out: a step down that changes nothing would be taken back as no help.
+                # A step up counts only above the level, which an upright phone's narrower picture doesn't lower
+                size = enough(c.level, c.seen, c.view)
+                level, order = c.auto.step(size), tuple(QUALITY)
+                if order.index(level) < order.index(size) or order.index(level) > order.index(c.level):
                     c.level, c.force = level, True
             force, c.force = c.force, False
             looking_at = c.screen
@@ -2777,7 +2797,7 @@ def pc_route(path, watching=False, counted=True):
                 answer = await work(req)
             except PcError as e:
                 text = getattr(e, "text", "")  # a sentence of the taste store's, for the phone only
-                return web.json_response({"error": e.code, **({"text": text} if text else {})}, status=e.status)
+                return web.json_response({"error": e.code, **({"text": text} if text else {}), **({"left": True} if e.left else {})}, status=e.status)
             except ConnectionError:  # the phone left before it had its answer
                 raise
             except Exception as e:

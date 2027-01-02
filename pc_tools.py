@@ -32,6 +32,7 @@ class PcError(Exception):
     def __init__(self, code, status=500):
         super().__init__(code)
         self.code, self.status = code, status
+        self.left = False  # a piece of the file is still on the PC
 
 
 # ---------------------------------------------------------------- Win32
@@ -699,6 +700,7 @@ class _Part:
     def __init__(self, folder, name, size):
         self.folder, self.name, self.size = folder, clean_name(name), size
         self.path = self.file = None
+        self.marked = True
 
     def _room_for(self, count):
         if shutil.disk_usage(self.folder).free - count < UPLOAD_KEEP_FREE:
@@ -707,18 +709,20 @@ class _Part:
     def open(self):
         self.folder = Path(self.folder) if self.folder else upload_folder()
         self.folder.mkdir(parents=True, exist_ok=True)
-        self._room_for(self.size or 0)
         self._sweep()
+        self._room_for(self.size or 0)
         path = self.folder / f"{self.name}.{secrets.token_hex(8)}.part"
         self.file = open(path, "xb", buffering=0)
         self.path = path
 
     def _sweep(self):
-        """Pieces left behind when the PC or PhoneRemote stopped in the middle; a day old, so nobody's still at it."""
+        """Pieces left behind: those this program could not delete itself, and those from when the PC or PhoneRemote
+        stopped in the middle; these a day old, so nobody's still at it."""
         for old in self.folder.glob("*.part"):
             try:
-                if PART_NAME.search(old.name) and time.time() - old.stat().st_mtime > 86400:
+                if old in _LEFT or PART_NAME.search(old.name) and time.time() - old.stat().st_mtime > 86400:
                     old.unlink()
+                    _LEFT.discard(old)
             except (FileNotFoundError, PermissionError):
                 pass
 
@@ -734,6 +738,7 @@ class _Part:
             with open(f"{self.path}:Zone.Identifier", "wb") as mark:
                 mark.write(b"[ZoneTransfer]\r\nZoneId=3\r\n")
         else:
+            self.marked = False
             print("[!] a file was saved without Windows' \"from the internet\" mark: its drive can't hold it")
         stem, ext = os.path.splitext(self.name)
         number, refused = 1, 0
@@ -752,7 +757,7 @@ class _Part:
                 time.sleep(0.1)
 
     def discard(self):
-        """Removes what is there, unless it was finished."""
+        """Removes what is there, unless it was finished. True when it could not: the next upload tries it again."""
         if self.file:
             self.file.close()
         refused = 0
@@ -764,10 +769,13 @@ class _Part:
                 refused += 1
                 if refused == 20:  # not raised: the phone is to hear why the file wasn't saved
                     print(f"[!] a piece of a file that wasn't saved is still there ({type(e).__name__})")
-                    return
+                    _LEFT.add(self.path)
+                    return True
                 time.sleep(0.1)
+        return False
 
 
+_LEFT = set()  # pieces that could not be deleted
 _upload_pool = ThreadPoolExecutor(UPLOADS_AT_ONCE, "upload")  # so a slow disk can't take the video's threads
 _uploading = 0
 
@@ -791,8 +799,9 @@ async def _in_thread(fn, *args):
 
 async def save_upload(chunks, name, size=None, folder=None):
     """Saves a file coming in as an async iterator of bytes (request.content.iter_any()) and answers {"name", "size"},
-    with the name it really got. `size` is the Content-Length, None if there is none. Whatever goes wrong, being
-    cancelled included, nothing stays behind. Call it on the event loop."""
+    with the name it really got, and "unmarked" when its drive can't hold Windows' "from the internet" mark. `size` is the
+    Content-Length, None if there is none. Whatever goes wrong, being cancelled included, nothing stays behind; if a
+    piece can't be deleted, the error says so (`left`). Call it on the event loop."""
     global _uploading
     if size is not None and size > UPLOAD_MAX:
         raise PcError("too_big", 413)
@@ -800,7 +809,7 @@ async def save_upload(chunks, name, size=None, folder=None):
         raise PcError("busy", 429)
     _uploading += 1
     try:
-        part, total, waiting = _Part(folder, name, size), 0, bytearray()
+        part, total, waiting, left = _Part(folder, name, size), 0, bytearray(), False
         try:
             await _in_thread(part.open)
             chunks = chunks.__aiter__()
@@ -826,11 +835,17 @@ async def save_upload(chunks, name, size=None, folder=None):
                 raise PcError("cut_off", 400)
             if waiting:
                 await _in_thread(part.write, bytes(waiting))
-            return {"name": await _in_thread(part.finish), "size": total}
+            saved = {"name": await _in_thread(part.finish), "size": total}
+            return saved if part.marked else {**saved, "unmarked": True}
         finally:
-            await _in_thread(part.discard)
+            left = await _in_thread(part.discard)
     except OSError as e:
         full = e.errno == errno.ENOSPC or getattr(e, "winerror", None) in (39, 112)
-        raise (PcError("disk_full", 507) if full else PcError("cannot_save")) from None
+        trouble = PcError("disk_full", 507) if full else PcError("cannot_save")
+        trouble.left = left
+        raise trouble from None
+    except PcError as e:
+        e.left = left
+        raise
     finally:
         _uploading -= 1

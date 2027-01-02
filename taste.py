@@ -10,7 +10,7 @@ from pathlib import Path
 from pc_tools import PcError
 
 # PHONEREMOTE_TEST_OVERARCH=<folder with link/ and data/taste>: for the tests only. The PC window never passes it on.
-OVERARCH = Path(os.environ.get("PHONEREMOTE_TEST_OVERARCH") or r"D:\claude\overarch")
+OVERARCH = Path(os.environ.get("PHONEREMOTE_TEST_OVERARCH") or Path(__file__).resolve().parent.parent / "Overarch")
 SHOWN = 300                 # boards in the list
 FIRST = 4                   # pictures of a board shown in the list
 RETRY = 30                  # seconds until a helper that could not be loaded is tried again

@@ -415,6 +415,37 @@ def ended(t):
     check("Turn off and close ends it, it isn't put away", wait(t.ended_for_good, 20) and t.off_for_good(pids))
 
 
+def outside(t):
+    """A close message from another program (the installer, Overarch) while it is put away: it asks or ends, it isn't put away again."""
+    def send():
+        """From a program of its own, and only to a window of this check's own window program."""
+        pid = W.DWORD()
+        u.GetWindowThreadProcessId(W.HWND(t.h), ctypes.byref(pid))
+        if pid.value not in family(t.me.shell.pid):
+            return False
+        code = f"import ctypes;from ctypes import wintypes as W;raise SystemExit(0 if ctypes.WinDLL('user32').PostMessageW(W.HWND({int(t.h)}),{CLOSE},0,0) else 1)"
+        return subprocess.run([sys.executable, "-I", "-B", "-c", code], timeout=30, creationflags=0x08000000).returncode == 0
+    away = lambda: wait(lambda: not t.there(), 6)
+    t.on()
+    pids = t.c.pids()
+    t.taskbar()
+    check("put away with a phone connected", away() and t.c.status == "on")
+    check("another program asks it to close: the window comes back with the question", send() and wait(t.there, 8) and t.asks())
+    time.sleep(2)
+    check("and it stays there until it is answered", t.there() and t.js(ASKED) is True and t.c.status == "on")
+    t.taskbar()
+    check("the owner's own X puts it away with the question open", away())
+    t.js("document.getElementById('askp').textContent='';1")  # the old question is still in the page: only a new one fills it in again
+    check("asked once more: it is back with the question", send() and wait(t.there, 8) and t.asks()
+          and wait(lambda: "iPhone" in (t.js("document.getElementById('askp').textContent") or ""), 8))
+    check("Keep it on", t.keep())
+    t.phone.sock.shutdown(2)
+    check("the phone has gone", wait(lambda: not t.c.state()["phones"], 12))
+    t.taskbar()
+    check("put away without a phone: still on", away() and t.c.status == "on")
+    check("another program asks it to close: it ends, and the server with it", send() and wait(t.ended_for_good, 20) and t.off_for_good(pids))
+
+
 def switch(t):
     'Start with Windows:'
     key = t.me.check_run_key
@@ -474,7 +505,7 @@ def quiet(t):
 
 
 AS_EVER = (asked, alone, stuck, crashed, lost, moved, secrets, calls, signout)  # the X ends the app
-PARTS = {f.__name__: f for f in (*AS_EVER, put_away, ended, switch, quiet)}
+PARTS = {f.__name__: f for f in (*AS_EVER, put_away, ended, outside, switch, quiet)}
 LOG = {"stuck": ["the window didn't answer: The window did not answer (js)"], "crashed": ["window: {'ev': 'page-gone'"], "lost": ["the window is gone", "window: its program had not ended after 1 s and was stopped"],
        "secrets": ["made up for this check: (hidden)"]}  # what else the log may hold
 
@@ -489,7 +520,7 @@ def one(name: str, data: Path) -> None:
         (home / ".webview").mkdir()
         (home / ".webview" / "x").write_text("the old window's", encoding="utf-8")
     elif name != "put_away":
-        (home / "settings.json").write_text(json.dumps({"stay_told": True} if name in ("ended", "quiet", "switch") else {"stay_by_clock": False}), encoding="utf-8")
+        (home / "settings.json").write_text(json.dumps({"stay_told": True} if name in ("ended", "outside", "quiet", "switch") else {"stay_by_clock": False}), encoding="utf-8")
     began = time.monotonic()
     me = tw.Window(home, hidden=True, command=command(port, str(data / "stand_in.py")), find=lambda mine: looks.append(1) or [])
     me.check_run_key = rf"Software\TetherCheck-{os.getpid()}"  # never the real start entry

@@ -11,6 +11,7 @@ import ctypes
 import http.client
 import json
 import os
+import random
 import shutil
 import socket
 import struct
@@ -28,6 +29,7 @@ from .about import LAUNCHER, NAME, ROOT, version
 from .window import Api, Window
 
 FIRST_PORT = int(os.environ.get("TETHER_TEST_PORT") or 8862)  # runs side by side get a range of their own, 60 ports each
+PORTS = 60 if os.environ.get("TETHER_TEST_PORT") else 600
 AGENT = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile Safari/604.1"
 ASKED = "!!document.querySelector('.veil:not(.leaving) #ask')"  # the question is on the screen
 u = ctypes.WinDLL("user32")
@@ -64,7 +66,8 @@ def wait(test, seconds=15):
 
 
 def spare_port() -> int:
-    for port in range(FIRST_PORT, FIRST_PORT + 60):
+    """A free one, picked at random: two tests that start together don't go for the same."""
+    for port in random.sample(range(FIRST_PORT, FIRST_PORT + PORTS), 60):
         with socket.socket() as s:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             try:
@@ -443,7 +446,7 @@ def one(folder: Path, how) -> tuple[str, str]:
     try:
         r = subprocess.run([sys.executable, "-B", "-c", ONE, str(folder), str(data), str(how)], capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, timeout=90, creationflags=0x08000000)
-        said = r.stdout.strip() if r.returncode == 0 else "ended with an error: " + r.stderr[-300:]
+        said = r.stdout.strip() if r.returncode == 0 else f"ended with code {r.returncode:#x} after “{r.stdout.strip()}”: " + r.stderr[-300:]
     except subprocess.TimeoutExpired:
         said = "did not end"
     log = data / "app.log"

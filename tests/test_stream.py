@@ -777,6 +777,56 @@ class Shelf(WithFakeEncoder):
         self.assertEqual(FakeEncoder.opened, 1)
         self.assertEqual(self.check_decodable(phone), 1)
 
+    def test_an_upright_phone_gets_no_wider_picture_than_it_shows(self):
+        full, near = {"t": "view", "x": 0, "y": 0, "w": 1, "h": 1}, {"t": "view", "x": .3, "y": 0, "w": .4, "h": .9}
+        sizes = []
+
+        async def script(c, p):
+            for m in ({"t": "seen", "w": 1170}, near, full, near, {"t": "seen", "w": 2532}, full):
+                c.handle(m)
+                n = len(p.frames)
+                await until(lambda: len(p.frames) > n + 5)
+                sizes.append((p.told("vconf")[-1]["w"], p.told("vconf")[-1]["h"], FakeEncoder.opened))
+        phone = play(script, screens=[FakeScreen(1920, 1080)], quality="high")
+        self.check_decodable(phone)
+        self.assertEqual(sizes[0][:2], (1280, 720))
+        near_by = sizes[1][:2]
+        self.assertGreaterEqual(near_by[1], 1080 * .9 - 2)  # zoomed in, it is as sharp as ever
+        opened = [n for _, _, n in sizes]
+        self.assertEqual([s[:2] for s in sizes[1:4]], [near_by, (1280, 720), near_by])
+        self.assertEqual(len(set(opened[1:4])), 1)  # and zooming out and in again opens none
+        self.assertEqual(sizes[5][:2], (1920, 1080))  # turned on its side
+
+    def test_enough_is_a_preset_and_never_more_than_the_level(self):
+        for level in S.QUALITY:
+            self.assertEqual(S.enough(level, 0, S.FULL_VIEW), level)  # a page that has not said it
+            self.assertEqual(S.enough(level, 300, (0.1, 0.0, 0.5, 1.0)), level)
+            self.assertEqual(S.enough(level, 5000, S.FULL_VIEW), level)
+        self.assertEqual([S.enough("high", w, S.FULL_VIEW) for w in (300, 960, 1008, 1009, 1290, 1320, 1344, 1345)], ["low", "low", "low", "med", "med", "med", "med", "high"])  # 1290, 1320: the large iPhones
+        self.assertEqual([S.enough(level, 1170, S.FULL_VIEW) for level in ("low", "med")], ["low", "med"])
+        self.assertEqual(S.enough("max", 1170, S.FULL_VIEW), "max")  # picked by hand for the sharpest picture: 117
+
+    def test_automatic_steps_down_from_the_size_that_goes_out(self):
+        async def script(c, p):
+            c.handle({"t": "seen", "w": 1170})
+            asked = []
+            c.auto.step = lambda level: asked.append(level) or ("low" if len(asked) == 3 else level)
+            await until(lambda: len(asked) > 6)
+            self.assertEqual((set(asked[:3]), c.level), ({"med"}, "low"))
+        play(script, screens=[FakeScreen(1920, 1080)], quality="auto")
+
+    def test_automatic_stepping_up_while_upright_keeps_the_level_for_when_it_is_turned(self):
+        async def script(c, p):
+            await until(lambda: c.level == "high")
+            c.handle({"t": "seen", "w": 900})
+            asked = []
+            c.auto.step = lambda level: asked.append(level) or ("med" if level == "low" else level)
+            await until(lambda: asked.count("low") > 3)
+            self.assertEqual(c.level, "high")
+            c.handle({"t": "seen", "w": 2532})
+            await until(lambda: asked[-1] == "high")
+        play(script, screens=[FakeScreen(1920, 1080)], quality="auto")
+
     def test_going_back_to_a_level_uses_the_old_encoder(self):  # 12
         async def script(c, p):
             for level in ("low", "med", "low", "med", "low"):

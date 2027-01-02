@@ -30,6 +30,7 @@ STAGING = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(STAGING))
 import server as S  # noqa: E402
 from tests import test_life  # noqa: E402
+from tests.test_taste import helper_into  # noqa: E402
 from tether import winapi  # noqa: E402
 
 PORT = 8861
@@ -111,18 +112,19 @@ time.sleep(120)
 class Server:
     """The process, its pipes and what came out of them."""
 
-    def __init__(self, *args, wants="", listen=True, port=True, window=True, env=None, through=False):
-        """through: a process of its own starts it as the window does (tether.child) and hands on what it says."""
+    def __init__(self, *args, wants="", listen=True, port=True, window=True, env=None, through=False, code=STAGING):
+        """through: a process of its own starts it as the window does (tether.child) and hands on what it says.
+        code: the folder Tether is in."""
         self.folder = Path(tempfile.mkdtemp(prefix="pr_window_"))
         self.record = self.folder / "input.txt"
         shim = self.folder / "shim.py"
         shim.write_text(SHIM)
         args = (*(["--window"] if window else []), *(["--port", str(PORT)] if port else []), *args)
-        command = [sys.executable, str(shim), wants, str(self.record), str(STAGING / "server.py"), *args]
+        command = [sys.executable, str(shim), wants, str(self.record), str(code / "server.py"), *args]
         if through:
             command = [sys.executable, "-B", "-c", THROUGH, *command]
         self.p = subprocess.Popen(
-            command, cwd=STAGING,
+            command, cwd=code,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             creationflags=subprocess.CREATE_NO_WINDOW,
             env={**os.environ, "LOCALAPPDATA": str(self.folder), "USERPROFILE": str(self.folder),
@@ -529,6 +531,40 @@ class Real(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(1)
         self.assertIsNone(s.p.poll())
         self.assertEqual(await self.login(self.phone(), pin=pin), 200)
+
+    # ---- a friend's PC: Tether in a folder of its own, with or without the folder Overarch beside it
+    async def told(self, apps, *paths):
+        """What the Tether in `apps` tells a signed-in phone."""
+        shutil.copytree(STAGING, apps / "Tether", ignore=shutil.ignore_patterns("__pycache__", "tests", "tools", "go-live.py"))
+        s = self.server("--http", "--ip", "127.0.0.1", code=apps / "Tether", env={"PHONEREMOTE_TEST_OVERARCH": ""})
+        on = await self.wait(s, "on")
+        phone = self.phone()
+        self.assertEqual(await self.login(phone, pin=on["pin"]), 200)
+        got = []
+        for path in paths:
+            async with phone.post(self.url + path, json={}, headers={"Origin": self.url}) as r:
+                got.append((r.status, await r.json()))
+        s.do({"do": "stop"})
+        self.assertEqual((await self.ended(s, 10))[0], 0)
+        self.assertNotIn("Traceback", s.text())
+        return got
+
+    def apps(self):
+        apps = Path(tempfile.mkdtemp(prefix="pr_apps_"))
+        self.addCleanup(shutil.rmtree, apps)
+        return apps
+
+    async def test_without_overarch_the_server_runs_and_says_there_is_no_taste(self):
+        self.assertEqual(await self.told(self.apps(), "/pc/taste/state", "/pc/taste/boards"),
+                         [(200, {"on": False}), (404, {"error": "no_taste"})])
+
+    async def test_with_overarch_beside_it_the_boards_are_there(self):
+        apps = self.apps()
+        helper_into(apps / "Overarch")
+        (apps / "Overarch" / "data" / "taste").mkdir(parents=True)
+        (state, said), (boards, got) = await self.told(apps, "/pc/taste/state", "/pc/taste/boards")
+        self.assertEqual((state, said["on"], said["open"]), (200, True, 0))
+        self.assertEqual((boards, got["boards"]), (200, []), got)
 
 
 class Inside(test_life.Case):
